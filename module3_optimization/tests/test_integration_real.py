@@ -143,6 +143,36 @@ def test_real_batches_run_end_to_end(cfg):
             )
 
 
+def test_real_cost_based_objectives_keep_constraints_and_order(cfg, domains):
+    """실제 모델 · 실제 단가 가정: B안 원가 ≤ A안 원가, C안 이익 ≥ B안 이익, 제약은 모두 만족."""
+    from module3_optimization.config import _deep_merge
+
+    process, feed_dom = domains
+    runs = {}
+    for obj in ("acid_proxy", "cost_min", "profit_max"):
+        c = _deep_merge(cfg, {"economics": {"enabled": True, "objective": obj}})
+        runs[obj] = recommend(
+            dict(FEED_A), cfg=c, algo=ALGO, domain=process, feed_domain=feed_dom
+        )
+        r = runs[obj]
+        _strict_json(r)
+        if r.recipe is None:
+            pytest.skip("추천 조건 없음")
+        problem = Problem(
+            feed=dict(FEED_A), cfg=c, predictor=build_predictor(c), domain=process
+        )
+        row = problem.evaluate(
+            pd.DataFrame([{v: r.recipe[v] for v in DECISION_VARS}])
+        ).iloc[0]
+        assert row["hard_ok"]
+        if r.status == "ok":
+            assert row["feasible"]
+    if all(r.status == "ok" for r in runs.values()):
+        e = {k: r.economics for k, r in runs.items()}
+        assert e["cost_min"]["total_cost"] <= e["acid_proxy"]["total_cost"]
+        assert e["profit_max"]["profit"] >= e["cost_min"]["profit"]
+
+
 def _outside_process_range(cfg, recipe: dict) -> list[str]:
     rng = build_predictor(cfg).feature_range
     return [

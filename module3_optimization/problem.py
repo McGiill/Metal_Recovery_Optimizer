@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from module3_optimization import constraints as C
+from module3_optimization import economics as E
 from module3_optimization.config import get, load_config
 from module3_optimization.predictors import (
     PRED_COLS,
@@ -52,7 +53,8 @@ STATUS_OK = "ok"
 STATUS_INFEASIBLE = "infeasible"
 STATUS_OUT_OF_DOMAIN = "out_of_domain"
 STATUSES = (STATUS_OK, STATUS_INFEASIBLE, STATUS_OUT_OF_DOMAIN)
-# 1.1 (2026-11-30): "warnings" 추가 (예측 모델 학습 범위 밖 경고). 기존 키는 그대로.
+# 1.1 (2026-11-30): "warnings" (예측 모델 학습 범위 밖 경고) · "economics" (실제 단가 기반
+#     원가 내역, economics.enabled 일 때만 값, 아니면 null) 추가. 기존 키는 그대로.
 SCHEMA_VERSION = "1.1"
 MODEL_RANGE_MODES = ("flag", "exclude")
 
@@ -242,16 +244,30 @@ class Problem:
         out["hard_ok"] = out[[f"ok_{n}" for n in hard]].all(axis=1)
         out["feasible"] = out[[f"ok_{n}" for n in results]].all(axis=1)
         out["violation"] = out[[f"viol_{n}" for n in results]].sum(axis=1)
+        if E.enabled(self.cfg):
+            out = out.join(E.evaluate(out, self.feed, self.cfg))
         out["cost"] = self.cost(out)
         return out
 
     def cost(self, df: pd.DataFrame) -> pd.Series:
-        weights = get(self.cfg, "cost.weights", {"acid_l": 1.0})
-        total = pd.Series(0.0, index=df.index)
-        for var, w in weights.items():
-            if w:
-                total += w * df[var]
-        return total
+        """최소화할 값. economics 목적 함수에 따라 (COST_BASED_OPTIMIZATION.md 7장):
+
+        acid_proxy : Σ cost.weights × 변수 (종전 — 황산 L)
+        cost_min   : 실제 원가 합 c_total (원)          — B안: 목표는 제약으로 지키며 원가 최소
+        profit_max : −(금속 가치 − 원가) (원)           — C안: 목표는 제약으로 지키며 이익 최대
+        """
+        objective = E.objective(self.cfg)
+        if objective == "acid_proxy":
+            weights = get(self.cfg, "cost.weights", {"acid_l": 1.0})
+            total = pd.Series(0.0, index=df.index)
+            for var, w in weights.items():
+                if w:
+                    total += w * df[var]
+            return total
+        econ = df if "c_total" in df else E.evaluate(df, self.feed, self.cfg)
+        if objective == "cost_min":
+            return econ["c_total"]
+        return -econ["profit"]
 
     def _attach_feed(self, U: pd.DataFrame) -> pd.DataFrame:
         X = U.copy()
@@ -323,6 +339,8 @@ class Recipe:
     message: str = ""
     # 예측 모델 학습 범위 밖 등 경고 (문자열 목록)
     warnings: list = field(default_factory=list)
+    # 실제 단가 기반 원가 내역 (economics.enabled 일 때). 단가 가정 · 근거 포함
+    economics: dict | None = None
     meta: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -343,6 +361,7 @@ class Recipe:
             "domain_distance": self.domain_distance,
             "message": self.message,
             "warnings": list(self.warnings),
+            "economics": self.economics,
             "meta": self.meta,
         }
 

@@ -389,6 +389,8 @@ B안과 결합하면 C급 원료에도 "불가" 대신 **그 등급 목표를 �
 
 ### 8.3 진행 순서
 
+> **진행 (2026-11-30):** 1 ~ 3 완료 — `economics.py` · `config.yaml` `economics`(기본 꺼 둠) · `Problem.cost()` 연결 · Recipe `economics` 항목. 결과는 [DEVELOPMENT_PLAN.md 2단계](DEVELOPMENT_PLAN.md). 4 ~ 6 남음.
+
 1. ~~확인 (코드 전): 멘토 · 현장에 4장 농도, 9.3 목록 질문~~ → 2026-11-16 멘토링 완료. 답이 없는 항목은 9.3의 가정값으로 진행
 2. `economics.py` + `config.yaml` 블록 + 단위 테스트 (하위 호환 · 환원 · 단조성 · 손계산)
 3. `Problem.cost()` 연결, `Recipe`에 원가 내역 (schema 1.1)

@@ -42,6 +42,40 @@ def _recipe_line(recipe: Recipe) -> str:
     )
 
 
+ECON_KO = {
+    "acid": "황산",
+    "neutralization": "중화",
+    "heating": "가열",
+    "holding": "교반·보온",
+    "vapor": "증발·배기",
+    "reactor_time": "반응조 시간",
+    "carbon": "탄소",
+}
+
+
+def _won(v: float) -> str:
+    return f"₩{v:,.0f}"
+
+
+def _economics_lines(recipe: Recipe) -> list[str]:
+    """원가 내역 2줄 + 단가 근거 1줄. economics 가 없으면 []."""
+    e = recipe.economics
+    if not e:
+        return []
+    parts = " · ".join(
+        f"{ECON_KO[k]} {_won(v)}" for k, v in e["breakdown"].items() if v
+    )
+    a, s = e["assumptions"]["acid"], e["assumptions"]
+    return [
+        f"  예상 원가 {_won(e['total_cost'])} / 배치 ({parts})",
+        f"  회수 금속 가치 {_won(e['metal_value'])} · 차이 {_won(e['profit'])}"
+        f" (원료 1 t당 원가 {_won(e['per_tonne_feed']['total_cost'])})",
+        f"  단가 가정: {a['price_basis']} · {a['molarity']:g} M · 중화 "
+        f"{a['excess_neutralized']:.0%} · 반응조 {_won(s['reactor_hour_krw'])}/hr"
+        f" — {s['basis']}",
+    ]
+
+
 def format_card(recipe: Recipe) -> str:
     """작업자용 레시피 카드. infeasible / out_of_domain 이면 안내문."""
     t = recipe.target
@@ -58,12 +92,18 @@ def format_card(recipe: Recipe) -> str:
             goal,
             _recipe_line(recipe),
             _pred_line(recipe),
+            *_economics_lines(recipe),
             f"  신뢰도: {CONFIDENCE_KO[recipe.confidence]}{similar}",
         ]
     elif recipe.status == STATUS_INFEASIBLE:
         lines = [_header(recipe, "목표 달성 불가"), goal]
         if recipe.recipe is not None:
-            lines += ["  가장 근접한 조건:", _recipe_line(recipe), _pred_line(recipe)]
+            lines += [
+                "  가장 근접한 조건:",
+                _recipe_line(recipe),
+                _pred_line(recipe),
+                *_economics_lines(recipe),
+            ]
         lines.append(f"  {recipe.message}")
     else:
         lines = [
@@ -98,6 +138,16 @@ def to_frame(recipes: list[Recipe]) -> pd.DataFrame:
             message=r.message,
             warnings="; ".join(r.warnings),
         )
+        if r.economics:
+            e = r.economics
+            row.update(
+                objective=e["objective"],
+                cost_total_krw=e["total_cost"],
+                **{f"cost_{k}_krw": v for k, v in e["breakdown"].items()},
+                metal_value_krw=e["metal_value"],
+                profit_krw=e["profit"],
+                cost_per_t_feed_krw=e["per_tonne_feed"]["total_cost"],
+            )
         rows.append(row)
     return pd.DataFrame(rows)
 

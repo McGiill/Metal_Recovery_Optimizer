@@ -281,6 +281,107 @@ def test_warnings_are_written_to_csv(tmp_path, cfg_nodomain, feed_a, range_aware
     assert "검증 실험 권장" in df.loc[0, "warnings"]
 
 
+# ── 실제 단가 기반 목표 함수 (DEVELOPMENT_PLAN 2단계) ────────
+
+
+def econ_cfg(cfg_nodomain, objective="cost_min", **sections):
+    """config.yaml economics 블록을 켜고, 섹션별 값만 덮어쓴다 (가짜 모델 · 판정기 없음)."""
+    from module3_optimization.config import _deep_merge
+
+    econ = {"enabled": True, "objective": objective, **sections}
+    return _deep_merge(cfg_nodomain, {"economics": econ})
+
+
+ZERO_BUT_ACID = {
+    "neutralizer": {"price_usd_per_t": 0},
+    "energy": {"elec_krw_per_kwh": 0, "gas_krw_per_mj": 0},
+    "vapor": {"loss_kw_per_kpa": 0},
+    "capacity": {"reactor_hour_krw": 0},
+}
+
+
+def test_economics_off_keeps_previous_behavior(cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse")
+    assert r.economics is None and r.meta["objective"] == "acid_proxy"
+    assert json.loads(r.to_json())["economics"] is None
+
+
+def test_cost_min_with_acid_price_only_reduces_to_acid_proxy(cfg_nodomain, feed_a):
+    """황산 외 단가가 0 이면 원가 ∝ 황산 L → 종전과 같은 레시피 (환원)."""
+    a = recommend(feed_a, cfg=econ_cfg(cfg_nodomain, "acid_proxy"), algo="grid_coarse")
+    b = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **ZERO_BUT_ACID), algo="grid_coarse"
+    )
+    assert a.recipe == b.recipe
+
+
+def test_cost_min_is_cheapest_and_profit_max_most_profitable(cfg_nodomain, feed_a):
+    """같은 후보 · 같은 제약에서 B안 원가 ≤ A안 원가, C안 이익 ≥ B안 이익."""
+    runs = {
+        obj: recommend(feed_a, cfg=econ_cfg(cfg_nodomain, obj), algo="grid_coarse")
+        for obj in ("acid_proxy", "cost_min", "profit_max")
+    }
+    assert all(r.status == "ok" for r in runs.values())
+    e = {k: r.economics for k, r in runs.items()}
+    assert e["cost_min"]["total_cost"] <= e["acid_proxy"]["total_cost"]
+    assert e["profit_max"]["profit"] >= e["cost_min"]["profit"]
+
+
+def test_economics_breakdown_and_assumptions(cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=econ_cfg(cfg_nodomain), algo="grid_coarse")
+    e = r.economics
+    assert abs(sum(e["breakdown"].values()) - e["total_cost"]) <= len(e["breakdown"])
+    assert e["profit"] == pytest.approx(e["metal_value"] - e["total_cost"], abs=2)
+    assert e["per_tonne_feed"]["total_cost"] == pytest.approx(
+        e["total_cost"] * 1000 / feed_a["feed_kg"], abs=10
+    )
+    assert "자체 생산" in e["assumptions"]["acid"]["price_basis"]
+    json.loads(json.dumps(r.to_dict(), ensure_ascii=False, allow_nan=False))
+
+
+@pytest.mark.parametrize(
+    "section, low, high, lever, direction",
+    [
+        (
+            "capacity",
+            {"reactor_hour_krw": 0},
+            {"reactor_hour_krw": 60000},
+            "time_hr",
+            -1,
+        ),
+        ("acid", {"price_usd_per_t": 113}, {"price_usd_per_t": 2000}, "acid_l", -1),
+        ("energy", {"elec_krw_per_kwh": 50}, {"elec_krw_per_kwh": 3000}, "temp_c", -1),
+    ],
+)
+def test_raising_a_price_does_not_increase_its_lever(
+    cfg_nodomain, feed_a, section, low, high, lever, direction
+):
+    lo = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **{section: low}), algo="grid_coarse"
+    )
+    hi = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **{section: high}), algo="grid_coarse"
+    )
+    assert lo.status == hi.status == "ok"
+    assert (hi.recipe[lever] - lo.recipe[lever]) * direction >= 0
+
+
+def test_card_and_csv_show_cost(tmp_path, cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=econ_cfg(cfg_nodomain), algo="grid_coarse")
+    card = report.format_card(r)
+    assert "예상 원가 ₩" in card and "자체 생산" in card
+    path = tmp_path / "r.csv"
+    report.write_csv([r], path)
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    assert df.loc[0, "cost_total_krw"] == r.economics["total_cost"]
+    assert df.loc[0, "objective"] == "cost_min"
+
+
+def test_unknown_objective_is_rejected(cfg_nodomain, feed_a):
+    with pytest.raises(ValueError):
+        recommend(feed_a, cfg=econ_cfg(cfg_nodomain, "max_recovery"))
+
+
 @pytest.mark.parametrize(
     "base, in_range, expected",
     [

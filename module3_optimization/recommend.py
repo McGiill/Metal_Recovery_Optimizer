@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 
 import pandas as pd
 
+from module3_optimization import economics as E
 from module3_optimization.config import config_hash, get, load_config
 from module3_optimization.constraints import round_to_unit
 from module3_optimization.domain import DomainChecker, build_domains
@@ -71,6 +72,7 @@ def recommend(
 
     predictor = build_predictor(cfg)
     meta = {
+        "objective": E.objective(cfg),
         "algorithm": algo,
         "n_evals": 0,
         "elapsed_ms": 0,
@@ -163,6 +165,7 @@ def recommend(
         ),
         message=_message(status, clean, row, shortfall),
         warnings=warnings,
+        economics=economics_summary(cfg, row, clean),
     )
 
 
@@ -219,6 +222,43 @@ def grade_confidence(
     if not in_model_range:
         level = {"high": "medium", "medium": "low", "low": "low"}[level]
     return level
+
+
+ECON_BREAKDOWN = {  # 출력 키 → economics.py 열
+    "acid": "c_acid",
+    "neutralization": "c_neut",
+    "heating": "c_heat",
+    "holding": "c_hold",
+    "vapor": "c_vapor",
+    "reactor_time": "c_capacity",
+    "carbon": "c_carbon",
+}
+
+
+def economics_summary(cfg: dict, row: pd.Series, feed: dict) -> dict | None:
+    """추천 조건 1건의 원가 내역 (원 / 배치, 원료 1 t당 환산). economics 가 꺼져 있으면 None.
+
+    단가 가정과 근거(황산: 영풍 자체 생산 → 기회비용)를 함께 담아, 결과를 보는 쪽이
+    "어떤 단가로 계산했는가"를 알 수 있게 한다.
+    """
+    if not E.enabled(cfg) or "c_total" not in row:
+        return None
+    per_t = 1000.0 / float(feed["feed_kg"])
+    return {
+        "objective": E.objective(cfg),
+        "currency": "KRW",
+        "total_cost": round(float(row["c_total"])),
+        "breakdown": {k: round(float(row[c])) for k, c in ECON_BREAKDOWN.items()},
+        "metal_value": round(float(row["revenue"])),
+        "profit": round(float(row["profit"])),
+        "per_tonne_feed": {
+            "total_cost": round(float(row["c_total"]) * per_t),
+            "metal_value": round(float(row["revenue"]) * per_t),
+        },
+        "acid_kg": round(float(row["acid_kg"]), 1),
+        "energy_kwh": round(float(row["energy_kwh"]), 1),
+        "assumptions": E.assumptions(cfg),
+    }
 
 
 # 경고 문구용 이름 · 단위
