@@ -149,7 +149,9 @@ class RecoveryModel:
                     ("impute", GradeMedianImputer(columns=tuple(
                         C.COMPOSITION + (C.PROCESS if self.policy in ("A", "C") or n not in NAN_CAPABLE
                                          else [])))),
-                    ("features", FeatureBuilder(derived=tuple(C.FEATURE_SETS[self.feature_set]))),
+                    # 본 모델과 같은 Ea/R 값을 써야 σ 가 본 모델과 같은 변수로 계산된다
+                    ("features", FeatureBuilder(derived=tuple(C.FEATURE_SETS[self.feature_set]),
+                                                arrhenius_k=self.arrhenius_k)),
                     ("model", make_estimator(n)),
                 ]).fit(Xi[keep], np.asarray(y[t], dtype=float)[keep])
                 for n in names
