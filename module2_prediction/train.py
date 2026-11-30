@@ -15,6 +15,7 @@
 선택은 모두 개발 구간의 시간순 CV 로만 한다. 시험 구간은 선택에 쓰지 않는다.
 """
 
+import importlib.util
 import json
 import time
 
@@ -232,13 +233,18 @@ def main() -> None:
     lc.to_csv(C.OUTPUT_DIR / "learning_curve.csv", index=False, encoding="utf-8-sig")
     make_figures(cv_table, oof, test_pred, lc, imp)
 
-    shap_values, shap_importance = shap_tables(
-        model_dev, dev[dev["process_complete"]], test[test["process_complete"]]
-    )
-    shap_values.to_csv(C.OUTPUT_DIR / "shap_values_test.csv", index=False, encoding="utf-8-sig")
-    shap_importance.to_csv(C.OUTPUT_DIR / "shap_importance_test.csv", index=False,
-                           encoding="utf-8-sig")
-    make_shap_figures(shap_values, shap_importance)
+    # SHAP 은 학습한 모델을 설명하는 결과물이라 모델 · 예측에는 쓰이지 않는다.
+    # shap 이 없는 환경(Docker 런타임 이미지 — requirements-runtime.txt)에서는 이 단계만 건너뛴다.
+    if importlib.util.find_spec("shap") is None:
+        print("  → shap 이 설치돼 있지 않아 SHAP 표 · 그림을 건너뛴다 (requirements.txt 로 설치하면 만든다)")
+    else:
+        shap_values, shap_importance = shap_tables(
+            model_dev, dev[dev["process_complete"]], test[test["process_complete"]]
+        )
+        shap_values.to_csv(C.OUTPUT_DIR / "shap_values_test.csv", index=False, encoding="utf-8-sig")
+        shap_importance.to_csv(C.OUTPUT_DIR / "shap_importance_test.csv", index=False,
+                               encoding="utf-8-sig")
+        make_shap_figures(shap_values, shap_importance)
 
     # 8. 전체 420행 재학습 → Module 3 용 저장
     final_model = train_model(df, **spec)
