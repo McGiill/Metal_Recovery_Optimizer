@@ -21,9 +21,21 @@ import pandas as pd
 PRED_COLS = ["ni_pred", "co_pred", "ni_std", "co_std"]
 TARGET_COLS = ["ni_recovery_pct", "co_recovery_pct"]
 
+# 예측 모델 학습 범위(1~99 백분위) 판정 — 선택 열. 범위 정보가 있는 예측기만 돌려준다.
+#   range_process_ok : 공정 조건(Module 3 가 고르는 값)이 모두 범위 안
+#   range_feed_ok    : 원료 성분 · 투입량(사용자가 주는 값)이 모두 범위 안
+RANGE_COLS = ["range_process_ok", "range_feed_ok"]
+RANGE_PROCESS_COLS = ("acid_l", "temp_c", "time_hr")
+RANGE_FEED_COLS = (
+    "ni_pct", "co_pct", "li_pct", "mn_pct",
+    "cu_pct", "fe_pct", "al_pct", "feed_kg",
+)  # fmt: skip
+
 
 @runtime_checkable
 class Predictor(Protocol):
+    """필수 열: PRED_COLS. 선택 열: RANGE_COLS (없으면 Problem 이 '범위 안'으로 본다)."""
+
     name: str
 
     def predict(self, X: pd.DataFrame) -> pd.DataFrame: ...
@@ -138,6 +150,47 @@ class RecoveryModelAdapter:
     def has_std(self) -> bool:
         return self.std_fn is not None or hasattr(self.model, "predict_std")
 
+    @property
+    def feature_range(self) -> pd.DataFrame | None:
+        """Module 2 학습 범위표 (index = 특성, 열 p01 · p99). 없으면 None."""
+        rng = getattr(self.model, "feature_range_", None)
+        if rng is None or not {"p01", "p99"} <= set(rng.columns):
+            return None
+        return rng
+
+    def _out_of_range(self, X: pd.DataFrame, cols) -> pd.DataFrame:
+        """열별 '범위 밖' bool 표. Module 2 predict_batch 와 같은 기준 (v < p01 또는 v > p99).
+
+        predict_batch 의 warnings 문자열을 읽지 않고 같은 범위표를 직접 비교한다 —
+        문구가 바뀌어도 깨지지 않고, 9.3만 행을 벡터 연산으로 한 번에 처리한다.
+        """
+        rng = self.feature_range
+        cols = [c for c in cols if c in X.columns and c in rng.index]
+        values = X[cols].astype(float)
+        lo = rng.loc[cols, "p01"].astype(float)
+        hi = rng.loc[cols, "p99"].astype(float)
+        return values.lt(lo, axis=1) | values.gt(hi, axis=1)
+
+    def range_violations(self, X: pd.DataFrame) -> list[dict]:
+        """X 의 첫 행(추천 조건 1건)에서 학습 범위 밖인 항목 목록 — 경고 문구용."""
+        if self.feature_range is None or X.empty:
+            return []
+        rng = self.feature_range
+        out = []
+        for kind, cols in (("process", RANGE_PROCESS_COLS), ("feed", RANGE_FEED_COLS)):
+            flags = self._out_of_range(X.iloc[[0]], cols).iloc[0]
+            for col in flags.index[flags.to_numpy()]:
+                out.append(
+                    {
+                        "kind": kind,
+                        "column": col,
+                        "value": float(X.iloc[0][col]),
+                        "p01": float(rng.loc[col, "p01"]),
+                        "p99": float(rng.loc[col, "p99"]),
+                    }
+                )
+        return out
+
     def _mean(self, X: pd.DataFrame):
         """P3 의 predict_batch 가 있으면 그쪽을 쓴다.
 
@@ -173,7 +226,15 @@ class RecoveryModelAdapter:
                 f"std shape {std.shape} 가 예측 shape {mean.shape} 와 다르다."
             )
 
-        return _frame(X.index, mean[:, 0], mean[:, 1], std[:, 0], std[:, 1])
+        out = _frame(X.index, mean[:, 0], mean[:, 1], std[:, 0], std[:, 1])
+        if self.feature_range is not None:
+            out["range_process_ok"] = (
+                ~self._out_of_range(X, RANGE_PROCESS_COLS).any(axis=1).to_numpy()
+            )
+            out["range_feed_ok"] = (
+                ~self._out_of_range(X, RANGE_FEED_COLS).any(axis=1).to_numpy()
+            )
+        return out
 
 
 class ProxyRFPredictor:

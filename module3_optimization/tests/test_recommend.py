@@ -4,17 +4,18 @@ import pandas as pd
 import pytest
 
 from module3_optimization import report
-from module3_optimization.config import load_config
 from module3_optimization.domain import build_domains
 from module3_optimization.optimizers import GridSearch
+from module3_optimization.predictors import MockAnalyticPredictor
 from module3_optimization.problem import InputError, Problem
 from module3_optimization.recommend import feed_from_row, recommend
+from module3_optimization.tests.conftest import unit_config
 from module3_optimization.tests.test_domain import synthetic_train
 
 
 @pytest.fixture
 def cfg_nodomain():
-    return load_config(overrides={"domain": {"enabled": False}})
+    return unit_config({"domain": {"enabled": False}})
 
 
 @pytest.fixture
@@ -111,7 +112,9 @@ def test_impossible_target_is_infeasible(cfg_nodomain, feed_a):
 
 def test_extreme_feed_is_out_of_domain(cfg, feed_a, domains):
     process, feed_dom = domains
-    feed_a.update(ni_pct=60.0, co_pct=40.0, feed_kg=900.0)
+    # 성분은 물리적으로 가능하지만 투입량이 과거(80~200 kg)와 동떨어진 원료.
+    # (성분 합 > 100% 같은 불가능한 값은 validate_feed 가 InputError 로 먼저 거절한다)
+    feed_a.update(feed_kg=900.0)
     r = recommend(feed_a, cfg=cfg, domain=process, feed_domain=feed_dom)
     assert r.status == "out_of_domain" and r.recipe is None and r.prediction is None
 
@@ -180,7 +183,7 @@ def test_grid_matches_bisection_optimum(cfg_nodomain, feed_a):
 
 def test_card_and_json_for_each_status(cfg, cfg_nodomain, feed_a, feed_c, domains):
     process, feed_dom = domains
-    extreme = {**feed_a, "ni_pct": 60.0, "co_pct": 40.0, "feed_kg": 900.0}
+    extreme = {**feed_a, "feed_kg": 900.0}
     recipes = [
         recommend(feed_a, cfg=cfg_nodomain),
         recommend(feed_c, cfg=cfg_nodomain),
@@ -211,3 +214,190 @@ def test_feed_from_row_turns_nan_into_none(feed_a):
     row = pd.Series({**feed_a, "co_pct": float("nan"), "grade": "A"})
     feed = feed_from_row(row)
     assert feed["co_pct"] is None and feed["grade"] == "A"
+
+
+# ── 예측 모델 학습 범위 경고 (DEVELOPMENT_PLAN 1단계) ───────
+
+
+class _RangeAwareMock(MockAnalyticPredictor):
+    """가짜 해석 모델 + 실제 Module 2 처럼 온도 99 백분위(94.66 ℃) 초과를 범위 밖으로 표시."""
+
+    T_P01, T_P99 = 40.74, 94.66
+
+    def predict(self, X):
+        out = super().predict(X)
+        out["range_process_ok"] = (X["temp_c"] <= self.T_P99).to_numpy()
+        out["range_feed_ok"] = True
+        return out
+
+    def range_violations(self, X):
+        t = float(X.iloc[0]["temp_c"])
+        if t <= self.T_P99:
+            return []
+        return [
+            {
+                "kind": "process",
+                "column": "temp_c",
+                "value": t,
+                "p01": self.T_P01,
+                "p99": self.T_P99,
+            }
+        ]
+
+
+@pytest.fixture
+def range_aware(monkeypatch):
+    monkeypatch.setattr(
+        "module3_optimization.recommend.build_predictor", lambda cfg: _RangeAwareMock()
+    )
+
+
+def test_flag_mode_keeps_boundary_recipe_with_warning(
+    cfg_nodomain, feed_a, range_aware
+):
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe["temp_c"] == 95  # 가짜 모델의 최적은 95 ℃
+    assert len(r.warnings) == 1 and "검증 실험 권장" in r.warnings[0]
+    assert "94.66" in r.warnings[0]
+    # 판정기 없음 → 보통, 학습 범위 밖 → 한 단계 내려 낮음
+    assert r.confidence == "low"
+    card = report.format_card(r)
+    assert "⚠ 온도 95 ℃는 예측 모델 학습 범위" in card
+    d = json.loads(r.to_json())
+    assert d["schema_version"] == "1.1" and d["warnings"] == r.warnings
+
+
+def test_exclude_mode_moves_recipe_inside_range(cfg_nodomain, feed_a, range_aware):
+    cfg_nodomain["model_range"] = {"mode": "exclude"}
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe["temp_c"] <= 94
+    assert r.warnings == [] and r.confidence == "medium"
+
+
+def test_warnings_are_written_to_csv(tmp_path, cfg_nodomain, feed_a, range_aware):
+    path = tmp_path / "recipes.csv"
+    report.write_csv([recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse")], path)
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    assert "검증 실험 권장" in df.loc[0, "warnings"]
+
+
+# ── 실제 단가 기반 목표 함수 (DEVELOPMENT_PLAN 2단계) ────────
+
+
+def econ_cfg(cfg_nodomain, objective="cost_min", **sections):
+    """config.yaml economics 블록을 켜고, 섹션별 값만 덮어쓴다 (가짜 모델 · 판정기 없음)."""
+    from module3_optimization.config import _deep_merge
+
+    econ = {"enabled": True, "objective": objective, **sections}
+    return _deep_merge(cfg_nodomain, {"economics": econ})
+
+
+ZERO_BUT_ACID = {
+    "neutralizer": {"price_usd_per_t": 0},
+    "energy": {"elec_krw_per_kwh": 0, "gas_krw_per_mj": 0},
+    "vapor": {"loss_kw_per_kpa": 0},
+    "capacity": {"reactor_hour_krw": 0},
+}
+
+
+def test_economics_off_keeps_previous_behavior(cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse")
+    assert r.economics is None and r.meta["objective"] == "acid_proxy"
+    assert json.loads(r.to_json())["economics"] is None
+
+
+def test_cost_min_with_acid_price_only_reduces_to_acid_proxy(cfg_nodomain, feed_a):
+    """황산 외 단가가 0 이면 원가 ∝ 황산 L → 종전과 같은 레시피 (환원)."""
+    a = recommend(feed_a, cfg=econ_cfg(cfg_nodomain, "acid_proxy"), algo="grid_coarse")
+    b = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **ZERO_BUT_ACID), algo="grid_coarse"
+    )
+    assert a.recipe == b.recipe
+
+
+def test_cost_min_is_cheapest_and_profit_max_most_profitable(cfg_nodomain, feed_a):
+    """같은 후보 · 같은 제약에서 B안 원가 ≤ A안 원가, C안 이익 ≥ B안 이익."""
+    runs = {
+        obj: recommend(feed_a, cfg=econ_cfg(cfg_nodomain, obj), algo="grid_coarse")
+        for obj in ("acid_proxy", "cost_min", "profit_max")
+    }
+    assert all(r.status == "ok" for r in runs.values())
+    e = {k: r.economics for k, r in runs.items()}
+    assert e["cost_min"]["total_cost"] <= e["acid_proxy"]["total_cost"]
+    assert e["profit_max"]["profit"] >= e["cost_min"]["profit"]
+
+
+def test_economics_breakdown_and_assumptions(cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=econ_cfg(cfg_nodomain), algo="grid_coarse")
+    e = r.economics
+    assert abs(sum(e["breakdown"].values()) - e["total_cost"]) <= len(e["breakdown"])
+    assert e["profit"] == pytest.approx(e["metal_value"] - e["total_cost"], abs=2)
+    assert e["per_tonne_feed"]["total_cost"] == pytest.approx(
+        e["total_cost"] * 1000 / feed_a["feed_kg"], abs=10
+    )
+    assert "자체 생산" in e["assumptions"]["acid"]["price_basis"]
+    json.loads(json.dumps(r.to_dict(), ensure_ascii=False, allow_nan=False))
+
+
+@pytest.mark.parametrize(
+    "section, low, high, lever, direction",
+    [
+        (
+            "capacity",
+            {"reactor_hour_krw": 0},
+            {"reactor_hour_krw": 60000},
+            "time_hr",
+            -1,
+        ),
+        ("acid", {"price_usd_per_t": 113}, {"price_usd_per_t": 2000}, "acid_l", -1),
+        ("energy", {"elec_krw_per_kwh": 50}, {"elec_krw_per_kwh": 3000}, "temp_c", -1),
+    ],
+)
+def test_raising_a_price_does_not_increase_its_lever(
+    cfg_nodomain, feed_a, section, low, high, lever, direction
+):
+    lo = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **{section: low}), algo="grid_coarse"
+    )
+    hi = recommend(
+        feed_a, cfg=econ_cfg(cfg_nodomain, **{section: high}), algo="grid_coarse"
+    )
+    assert lo.status == hi.status == "ok"
+    assert (hi.recipe[lever] - lo.recipe[lever]) * direction >= 0
+
+
+def test_card_and_csv_show_cost(tmp_path, cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=econ_cfg(cfg_nodomain), algo="grid_coarse")
+    card = report.format_card(r)
+    assert "예상 원가 ₩" in card and "자체 생산" in card
+    path = tmp_path / "r.csv"
+    report.write_csv([r], path)
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    assert df.loc[0, "cost_total_krw"] == r.economics["total_cost"]
+    assert df.loc[0, "objective"] == "cost_min"
+
+
+def test_unknown_objective_is_rejected(cfg_nodomain, feed_a):
+    with pytest.raises(ValueError):
+        recommend(feed_a, cfg=econ_cfg(cfg_nodomain, "max_recovery"))
+
+
+@pytest.mark.parametrize(
+    "base, in_range, expected",
+    [
+        (dict(similar=6, has_std=True), True, "high"),
+        (dict(similar=6, has_std=True), False, "medium"),
+        (dict(similar=3, has_std=True), False, "low"),
+        (dict(similar=None, has_std=True), False, "low"),
+        (dict(similar=1, has_std=True), False, "low"),
+    ],
+)
+def test_confidence_drops_one_level_outside_model_range(
+    cfg_nodomain, base, in_range, expected
+):
+    from module3_optimization.recommend import grade_confidence
+
+    got = grade_confidence(
+        cfg_nodomain, "ok", base["similar"], base["has_std"], in_model_range=in_range
+    )
+    assert got == expected

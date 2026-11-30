@@ -32,8 +32,49 @@ ratio_constraints:
   acid_per_feed: { min: 2.35, max: 16.16 }
 
 # 비용 = Σ weight × 변수값. 단가 정보가 없어 황산량을 대리 비용으로 쓴다.
+# economics.enabled: true 이면 이 대신 아래 실제 단가 기반 원가(원)를 쓴다.
 cost:
   weights: { acid_l: 1.0, temp_c: 0.0, time_hr: 0.0 }
+
+# 실제 단가 기반 원가 · 금속 가치 (economics.py, COST_BASED_OPTIMIZATION.md).
+# 단가 출처 · 시점은 그 문서 3장 · 10장. 모두 2026-11 공개 자료 + 설비 규모 가정이다.
+#   objective: acid_proxy (위 cost.weights) | cost_min (목표 지키며 원가 최소, B안)
+#              | profit_max (목표 지키며 금속 가치 − 원가 최대, C안)
+economics:
+  enabled: false              # 기본 꺼 둠 — 비교 결과를 보고 켤지 결정 (DEVELOPMENT_PLAN 8.3)
+  objective: cost_min
+  basis: "가정 단가 (2026-11 공개 자료 + 설비 규모 가정)"
+  fx_krw_per_usd: 1340        # 2026-11 중순 [S28]
+  acid:
+    molarity: 2.0             # ⚠ 데이터 사전에 농도 없음 → 2 M 가정 (문헌 1~4 M). 민감도 1 · 4 M
+    density_kg_per_l: 1.12
+    # 영풍은 석포제련소에서 아연 제련 부산물로 황산을 자체 생산한다 (2024년 389,577 t).
+    # 그래서 황산 원가는 구매가가 아니라 "팔았을 때 받을 값(기회비용)" = 국내 수출 단가로 본다.
+    price_usd_per_t: 113      # 2026-04 국내 수출 단가 [S5]. 외부 구매 기준이면 206 (중국 EXW [S1])
+    price_basis: "영풍은 황산을 자체 생산 → 기회비용(국내 수출 단가 $113/t) 기준"
+    excess_neutralized: 0.5   # 투입 산 중 중화해야 할 비율 (0 재사용 ~ 1.0 전부 중화, 민감도)
+  neutralizer: { kind: naoh, kg_per_kg_acid: 0.816, price_usd_per_t: 345 }   # FOB 동북아 2026-05 [S18]
+  energy:
+    heat_source: electric     # 멘토: "온도를 올리는 전기 비용을 추정" | gas
+    elec_krw_per_kwh: 170     # 산업용(을) 고압A 범위 중간 + 기후 · 연료비 [S22]
+    gas_krw_per_mj: 25.9      # 산업용 도매 (참고) [S25]
+    heater_efficiency: 0.85
+    ambient_c: 20
+    slurry_cp_kj_per_kg_k: 3.8
+    agitation_kw: 5           # ⚠ 반응조 규모 가정 (침출액 1 ~ 1.5 m³급 파일럿)
+    heat_loss_kw_per_k: 0.1   # ⚠ 단열 수준 가정 (UA)
+  vapor:                      # 고온 비선형 (멘토: 온도 비용은 비선형일 수 있다)
+    loss_kw_per_kpa: 0.01     # 증발 손실 = 계수 × 수증기압(kPa). 95 ℃ ≈ 0.85 kW (가정)
+    offgas_krw_per_c_above: { threshold_c: 90, krw_per_c_hr: 0 }   # 배기 가산 — 민감도용, 기본 0
+  capacity:
+    # 반응조 1시간의 가치 (멘토: "시간이 길수록 비용") — 0 이면 시간이 거의 공짜가 된다.
+    # A급 100 kg 배치 금속 가치 약 ₩83만 × 처리 마진 20% ÷ 사이클 10 hr ≈ ₩16,000/hr (가정, 민감도 0 ~ 30,000)
+    reactor_hour_krw: 16000
+  revenue:                    # C안 목표 함수 · 출력 표시용
+    ni_usd_per_t: 15745       # LME 현물 2026-11-27 [S10]
+    co_usd_per_t: 44000       # 2026-11-26, 콩고 수출 금지로 급등 [S12]
+    payable: 0.80             # 블랙매스 지급률 범위 0.70 ~ 0.875 [S15][S16]
+  carbon: { enabled: false, kau_krw_per_t: 23700, ef_t_per_mwh: 0.4173 }
 
 # 동점 처리 순서 (모두 작은 쪽 우선). 없는 컬럼은 건너뛴다.
 tie_break: [cost, uncertainty, domain_distance, temp_c, time_hr]
@@ -48,8 +89,19 @@ domain:
   feed_percentile: 99 # 원료 자체 판정 → 밖이면 out_of_domain
   columns: [acid_l, temp_c, time_hr]  # 결정 변수만. 원료는 feed 판정기가 전담
 
+# 예측 모델(Module 2) 학습 범위 — 변수별 1~99 백분위 (RecoveryModel.feature_range_).
+# domain(kNN 거리)과 별개다. Module 2 predict_batch 의 out_of_domain 표시와 같은 기준.
+#   flag    : 공정 조건(황산 · 온도 · 시간)이 범위 밖이어도 추천하되 "검증 실험 권장" 경고 +
+#             신뢰도 한 단계 하향 (기본). 멘토링 2026-11-16: 탐색 상한 95 ℃ 유지.
+#   exclude : 공정 조건이 범위 밖인 후보를 제외 (제약).
+# 원료 성분 · 투입량이 범위 밖이면 mode 와 관계없이 경고 + 신뢰도 하향만 한다 (원료는 고를 수 없는 값).
+# 범위 정보가 없는 예측기(mock_analytic 등)에는 적용되지 않는다.
+model_range:
+  mode: flag
+
 # 신뢰도 등급 (status=ok 일 때). high: σ 있음 + 유사 배치 ≥ high_similar,
 # medium: 유사 배치 ≥ medium_similar 또는 적용 범위 판정기 없음, 나머지 low.
+# 예측 모델 학습 범위 밖 경고가 있으면 한 단계 내린다 (high → medium → low).
 # 목표 여유는 쓰지 않는다 — 비용 최소해는 항상 목표 경계 위에 있다. 실제 σ 분포를 보고 재조정.
 confidence:
   high_similar: 5

@@ -21,8 +21,14 @@ import numpy as np
 import pandas as pd
 
 from module3_optimization import constraints as C
+from module3_optimization import economics as E
 from module3_optimization.config import get, load_config
-from module3_optimization.predictors import PRED_COLS, Predictor, build_predictor
+from module3_optimization.predictors import (
+    PRED_COLS,
+    RANGE_COLS,
+    Predictor,
+    build_predictor,
+)
 
 if TYPE_CHECKING:
     from module3_optimization.domain import DomainChecker
@@ -38,6 +44,8 @@ FEED_COLS = (
     "al_pct",
     "feed_kg",
 )
+# 성분(wt%) 7개. Module 2 predict_batch 와 같은 규칙으로 검사한다: 각 0 이상, 합 100 이하.
+COMPOSITION_COLS = FEED_COLS[:7]
 OPTIONAL_FEED_KEYS = ("batch_id", "grade")
 TARGET_KEYS = ("ni_recovery_pct", "co_recovery_pct")
 
@@ -45,7 +53,10 @@ STATUS_OK = "ok"
 STATUS_INFEASIBLE = "infeasible"
 STATUS_OUT_OF_DOMAIN = "out_of_domain"
 STATUSES = (STATUS_OK, STATUS_INFEASIBLE, STATUS_OUT_OF_DOMAIN)
-SCHEMA_VERSION = "1.0"
+# 1.1 (2026-11-30): "warnings" (예측 모델 학습 범위 밖 경고) · "economics" (실제 단가 기반
+#     원가 내역, economics.enabled 일 때만 값, 아니면 null) 추가. 기존 키는 그대로.
+SCHEMA_VERSION = "1.1"
+MODEL_RANGE_MODES = ("flag", "exclude")
 
 
 class InputError(ValueError):
@@ -92,6 +103,21 @@ def validate_feed(feed: dict) -> dict:
     if clean["feed_kg"] <= 0:
         raise InputError(
             "원료 입력 오류 — feed_kg 는 0보다 커야 한다.", invalid=["feed_kg"]
+        )
+
+    # 물리적으로 불가능한 성분값. 통과시키면 Module 2 가 모든 후보의 예측을 거절(NaN)해
+    # 추천 대신 "예측 불가" 로 끝난다. 입력 단계에서 원인을 짚어 거절한다 (API 422).
+    negative = [c for c in COMPOSITION_COLS if clean[c] < 0]
+    if negative:
+        raise InputError(
+            f"원료 입력 오류 — 성분은 0 이상이어야 한다: {', '.join(negative)}",
+            invalid=negative,
+        )
+    total = sum(clean[c] for c in COMPOSITION_COLS)
+    if total > 100:
+        raise InputError(
+            f"원료 입력 오류 — 성분 합이 100 wt% 를 넘는다 ({total:.1f}%).",
+            invalid=list(COMPOSITION_COLS),
         )
 
     for key in OPTIONAL_FEED_KEYS:
@@ -155,6 +181,13 @@ class Problem:
     def model_version(self) -> str:
         return getattr(self.predictor, "name", type(self.predictor).__name__)
 
+    @property
+    def model_range_mode(self) -> str:
+        mode = get(self.cfg, "model_range.mode", "flag")
+        if mode not in MODEL_RANGE_MODES:
+            raise ValueError(f"model_range.mode 는 {MODEL_RANGE_MODES} 중 하나: {mode}")
+        return mode
+
     # ── 평가 ────────────────────────────────────────────────
 
     def evaluate(self, U: pd.DataFrame) -> pd.DataFrame:
@@ -179,6 +212,9 @@ class Problem:
         pred = pred.set_axis(U.index)
 
         out = pd.concat([U, pred[PRED_COLS]], axis=1)
+        # 예측 모델 학습 범위 판정 (선택 열). 범위 정보가 없는 예측기는 '범위 안'으로 본다.
+        for col in RANGE_COLS:
+            out[col] = pred[col].astype(bool) if col in pred else True
         out["acid_per_feed"] = out["acid_l"] / self.feed["feed_kg"]
         out["uncertainty"] = out["ni_std"] + out["co_std"]
 
@@ -208,16 +244,30 @@ class Problem:
         out["hard_ok"] = out[[f"ok_{n}" for n in hard]].all(axis=1)
         out["feasible"] = out[[f"ok_{n}" for n in results]].all(axis=1)
         out["violation"] = out[[f"viol_{n}" for n in results]].sum(axis=1)
+        if E.enabled(self.cfg):
+            out = out.join(E.evaluate(out, self.feed, self.cfg))
         out["cost"] = self.cost(out)
         return out
 
     def cost(self, df: pd.DataFrame) -> pd.Series:
-        weights = get(self.cfg, "cost.weights", {"acid_l": 1.0})
-        total = pd.Series(0.0, index=df.index)
-        for var, w in weights.items():
-            if w:
-                total += w * df[var]
-        return total
+        """최소화할 값. economics 목적 함수에 따라 (COST_BASED_OPTIMIZATION.md 7장):
+
+        acid_proxy : Σ cost.weights × 변수 (종전 — 황산 L)
+        cost_min   : 실제 원가 합 c_total (원)          — B안: 목표는 제약으로 지키며 원가 최소
+        profit_max : −(금속 가치 − 원가) (원)           — C안: 목표는 제약으로 지키며 이익 최대
+        """
+        objective = E.objective(self.cfg)
+        if objective == "acid_proxy":
+            weights = get(self.cfg, "cost.weights", {"acid_l": 1.0})
+            total = pd.Series(0.0, index=df.index)
+            for var, w in weights.items():
+                if w:
+                    total += w * df[var]
+            return total
+        econ = df if "c_total" in df else E.evaluate(df, self.feed, self.cfg)
+        if objective == "cost_min":
+            return econ["c_total"]
+        return -econ["profit"]
 
     def _attach_feed(self, U: pd.DataFrame) -> pd.DataFrame:
         X = U.copy()
@@ -252,6 +302,15 @@ class Problem:
                 out["domain_distance"], hi=self.domain.threshold
             )
 
+        # 예측 모델 학습 범위: exclude 모드에서만 제약. flag 모드는 recommend 가 경고로 처리한다.
+        # 원료 범위(range_feed_ok)는 고를 수 없는 값이라 제약에 넣지 않는다.
+        if self.model_range_mode == "exclude":
+            in_range = out["range_process_ok"]
+            results["model_range"] = (
+                in_range,
+                pd.Series(0.0, index=out.index).where(in_range, 1.0),
+            )
+
         results["target_ni"] = C.target(
             out, "ni_judged", self.target["ni_recovery_pct"]
         )
@@ -278,6 +337,10 @@ class Recipe:
     similar_batches: int | None = None
     domain_distance: float | None = None
     message: str = ""
+    # 예측 모델 학습 범위 밖 등 경고 (문자열 목록)
+    warnings: list = field(default_factory=list)
+    # 실제 단가 기반 원가 내역 (economics.enabled 일 때). 단가 가정 · 근거 포함
+    economics: dict | None = None
     meta: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -297,6 +360,8 @@ class Recipe:
             "similar_batches": self.similar_batches,
             "domain_distance": self.domain_distance,
             "message": self.message,
+            "warnings": list(self.warnings),
+            "economics": self.economics,
             "meta": self.meta,
         }
 

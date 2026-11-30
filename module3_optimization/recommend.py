@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 
 import pandas as pd
 
+from module3_optimization import economics as E
 from module3_optimization.config import config_hash, get, load_config
 from module3_optimization.constraints import round_to_unit
 from module3_optimization.domain import DomainChecker, build_domains
@@ -71,6 +72,7 @@ def recommend(
 
     predictor = build_predictor(cfg)
     meta = {
+        "objective": E.objective(cfg),
         "algorithm": algo,
         "n_evals": 0,
         "elapsed_ms": 0,
@@ -125,12 +127,14 @@ def recommend(
                 message="유효한 예측과 박스 · 비율 · 적용 범위 제약을 모두 만족하는 공정 조건이 없습니다.",
             )
 
-    # 5. 예측 구간 · 신뢰도
+    # 5. 예측 구간 · 신뢰도 · 학습 범위 경고
     z = get(cfg, "uncertainty.interval_z", 1.645)
+    x_row = _feature_row(problem, row)
     similar = None
     if domain is not None:
-        similar = int(domain.similar_count(_feature_row(problem, row))[0])
+        similar = int(domain.similar_count(x_row)[0])
     has_std = bool(row["ni_std"] > 0 or row["co_std"] > 0)
+    warnings = range_warnings(predictor, x_row)
 
     recipe = {var: _num(row[var]) for var in DECISION_VARS}
     recipe["acid_per_feed"] = round(float(row["acid_per_feed"]), 2)
@@ -150,7 +154,9 @@ def recommend(
         recipe=recipe,
         prediction=prediction,
         shortfall=shortfall,
-        confidence=grade_confidence(cfg, status, similar, has_std),
+        confidence=grade_confidence(
+            cfg, status, similar, has_std, in_model_range=not warnings
+        ),
         similar_batches=similar,
         domain_distance=(
             round(float(row["domain_distance"]), 3)
@@ -158,6 +164,8 @@ def recommend(
             else None
         ),
         message=_message(status, clean, row, shortfall),
+        warnings=warnings,
+        economics=economics_summary(cfg, row, clean),
     )
 
 
@@ -193,21 +201,107 @@ def grade_confidence(
     status: str,
     similar: int | None,
     has_std: bool,
+    in_model_range: bool = True,
 ) -> str:
     """high / medium / low. 임계값은 config.yaml confidence.
 
     목표 여유(margin)는 쓰지 않는다. 비용 최소해는 정의상 목표 경계 위에 있어 여유가
     항상 0 에 가깝고, 안전 여유는 이미 확률 제약(μ − 1.28σ)에 들어 있다.
+    예측 모델 학습 범위 밖 조건이면 한 단계 내린다 (high → medium → low).
     """
     if status != STATUS_OK:
         return "low"
     if similar is None:  # 적용 범위 판정기 없음 → 근거 부족
-        return "medium"
-    if has_std and similar >= get(cfg, "confidence.high_similar", 5):
-        return "high"
-    if similar >= get(cfg, "confidence.medium_similar", 2):
-        return "medium"
-    return "low"
+        level = "medium"
+    elif has_std and similar >= get(cfg, "confidence.high_similar", 5):
+        level = "high"
+    elif similar >= get(cfg, "confidence.medium_similar", 2):
+        level = "medium"
+    else:
+        level = "low"
+    if not in_model_range:
+        level = {"high": "medium", "medium": "low", "low": "low"}[level]
+    return level
+
+
+ECON_BREAKDOWN = {  # 출력 키 → economics.py 열
+    "acid": "c_acid",
+    "neutralization": "c_neut",
+    "heating": "c_heat",
+    "holding": "c_hold",
+    "vapor": "c_vapor",
+    "reactor_time": "c_capacity",
+    "carbon": "c_carbon",
+}
+
+
+def economics_summary(cfg: dict, row: pd.Series, feed: dict) -> dict | None:
+    """추천 조건 1건의 원가 내역 (원 / 배치, 원료 1 t당 환산). economics 가 꺼져 있으면 None.
+
+    단가 가정과 근거(황산: 영풍 자체 생산 → 기회비용)를 함께 담아, 결과를 보는 쪽이
+    "어떤 단가로 계산했는가"를 알 수 있게 한다.
+    """
+    if not E.enabled(cfg) or "c_total" not in row:
+        return None
+    per_t = 1000.0 / float(feed["feed_kg"])
+    return {
+        "objective": E.objective(cfg),
+        "currency": "KRW",
+        "total_cost": round(float(row["c_total"])),
+        "breakdown": {k: round(float(row[c])) for k, c in ECON_BREAKDOWN.items()},
+        "metal_value": round(float(row["revenue"])),
+        "profit": round(float(row["profit"])),
+        "per_tonne_feed": {
+            "total_cost": round(float(row["c_total"]) * per_t),
+            "metal_value": round(float(row["revenue"]) * per_t),
+        },
+        "acid_kg": round(float(row["acid_kg"]), 1),
+        "energy_kwh": round(float(row["energy_kwh"]), 1),
+        "assumptions": E.assumptions(cfg),
+    }
+
+
+# 경고 문구용 이름 · 단위
+RANGE_LABELS = {
+    "acid_l": ("황산", " L"),
+    "temp_c": ("온도", " ℃"),
+    "time_hr": ("시간", " hr"),
+    "feed_kg": ("원료 투입량", " kg"),
+    "ni_pct": ("Ni 함량", "%"),
+    "co_pct": ("Co 함량", "%"),
+    "li_pct": ("Li 함량", "%"),
+    "mn_pct": ("Mn 함량", "%"),
+    "cu_pct": ("Cu 불순물", "%"),
+    "fe_pct": ("Fe 불순물", "%"),
+    "al_pct": ("Al 불순물", "%"),
+}
+
+
+def range_warnings(predictor, x_row: pd.DataFrame) -> list[str]:
+    """추천 조건이 예측 모델 학습 범위(1~99 백분위) 밖이면 경고 문구 목록.
+
+    공정 조건은 "검증 실험 권장", 원료는 "예측 신뢰도 낮음". 범위 정보가 없는 예측기는 [].
+    """
+    violations = getattr(predictor, "range_violations", None)
+    if violations is None:
+        return []
+
+    def fmt(v: float) -> str:
+        return f"{round(v, 2):g}"
+
+    out = []
+    for v in violations(x_row):
+        name, unit = RANGE_LABELS.get(v["column"], (v["column"], ""))
+        span = f"{fmt(v['p01'])} ~ {fmt(v['p99'])}{unit}"
+        if v["kind"] == "process":
+            out.append(
+                f"{name} {fmt(v['value'])}{unit}는 예측 모델 학습 범위({span}) 밖 — 검증 실험 권장"
+            )
+        else:
+            out.append(
+                f"원료 {name} {fmt(v['value'])}{unit}는 예측 모델 학습 범위({span}) 밖 — 예측 신뢰도 낮음"
+            )
+    return out
 
 
 def _message(status: str, feed: dict, row: pd.Series, shortfall: dict | None) -> str:
