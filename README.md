@@ -34,19 +34,19 @@ docker compose up --build
 ### 3D 화면만 따로 보기
 
 디지털 트윈(P5)은 HTML 파일 하나라 파이썬 없이 열린다.
-`docs/modeling/index.html` 을 Chrome 이나 Edge 로 연다 (인터넷 필요 — Three.js CDN).
+`module4_digital_twin/module4.html` 을 Chrome 이나 Edge 로 연다 (인터넷 필요 — Three.js CDN).
 
-주소 뒤에 옵션을 붙이면 원하는 장면을 바로 띄운다.
+주소 뒤에 옵션을 붙이면 원하는 장면을 바로 띄운다. 전체 옵션은 [`module4_digital_twin/README.md`](module4_digital_twin/README.md).
 
 ```text
-index.html?cam=reactor&seek=14     침출 중인 반응조
-index.html?cam=recovery&seek=27    결정이 쌓이는 배출 단계
-index.html?debug=1                 개발용 슬라이더 (애니메이션만 바뀜, 예측값 아님)
+module4.html?scenario=3                    목표 달성 불가 시나리오로 시작
+module4.html?scenario=2&cam=reactor&seek=14  경고가 붙은 추천 · 침출 중인 반응조
+module4.html?debug=1                       개발용 슬라이더 (애니메이션만 바뀜, 예측값 아님)
 ```
 
-> 단독으로 열면 데모 입력(BP-2025-0074 실측을 근거로 한 가정값)을 보여 준다.
-> 실제 추천 결과는 Streamlit 데모에서 목표 달성 레시피가 나왔을 때 화면에 들어간다.
-> GitHub Pages(Settings → Pages → `main` / `docs`)를 켜면 주소 하나로 열린다.
+> 단독으로 열면 기본 시나리오(BP-2025-0074 정상 추천)를 보여 주고, 화면 버튼으로
+> 목표 달성 불가 · 범위 밖 원료 등 테스트 시나리오를 바꿔 볼 수 있다.
+> Streamlit 데모에서는 실행한 추천 결과(목표 달성 · 미달 · 범위 밖)가 그대로 들어간다.
 
 ## 3. 직접 설치해서 쓰기
 
@@ -142,7 +142,7 @@ module2_prediction/    예측 모델 · XAI          P3
 module3_optimization/  최적화 · 파레토          P4
 notebooks/             EDA · 모델링 과정        P2
 docs/                  보고 자료 · 그림
-docs/modeling/         3D 디지털 트윈 — 명세 #2-6 모델링 구현
+module4_digital_twin/  3D 디지털 트윈 — 명세 #2-6 모델링 구현  P5
 app/                   Streamlit 데모 화면      P5
 api/                   추론 API (명세 #8)       P5
 artifacts/             학습된 모델 등 (git 제외)
@@ -150,8 +150,8 @@ Dockerfile             전처리→학습→데모를 한 번에 굽는다
 compose.yaml           app(8501) + api(8000)
 ```
 
-`docs/modeling/index.html` 은 3D 디지털 트윈(P5) 한 파일이다. 단독으로 열면 데모 입력을,
-Streamlit 데모 안에서는 모듈 3 추천 결과(목표 달성일 때)를 받아 보여 준다.
+`module4_digital_twin/module4.html` 은 3D 디지털 트윈(P5) 한 파일이다. 단독으로 열면 테스트 시나리오를,
+Streamlit 데모 안에서는 모듈 3 추천 결과를 받아 보여 준다.
 
 ## 6. 협업 규칙
 
@@ -172,4 +172,4 @@ Streamlit 데모 안에서는 모듈 3 추천 결과(목표 달성일 때)를 �
 
 > 명세 `#2-6` 은 **"모델링 구현"** 이라고만 쓰여 있고 도구를 지정하지 않는다.
 > 영풍 배포 에셋이 `.unitypackage` 라 Unity 로 적어 왔으나 명세에 그런 요구는 없어서,
-> 브라우저에서 바로 열리는 Three.js 로 구현했다 (`docs/modeling/`).
+> 브라우저에서 바로 열리는 Three.js 로 구현했다 (`module4_digital_twin/`).

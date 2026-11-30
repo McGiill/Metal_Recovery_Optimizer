@@ -2672,6 +2672,8 @@ function main() {
   // 시나리오 1을 먼저 띄운 뒤 요청 시나리오를 넣는다 (E3처럼 실패해도 직전 화면이 있도록)
   loadScenario('1');
   if (OPT.scenario && OPT.scenario.toUpperCase() !== '1') loadScenario(OPT.scenario);
+  // 통합: Streamlit 데모가 추천 결과(bundle_version 1)를 window.__TWIN_INPUT__ 으로 넘기면 그것을 띄운다
+  if (window.__TWIN_INPUT__) loadInput(window.__TWIN_INPUT__, { source: 'module3' });
   applyShadowFlags(scene);   // 모든 설비 그림자 (명세 v4 8.3)
 
   // 초기 시점 이동 (?seek=초, 검증 · 스크린샷용)

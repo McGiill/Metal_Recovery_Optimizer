@@ -4,8 +4,8 @@
 
 module3_optimization.recommend() 를 그대로 호출하므로 트리 앙상블 sigma,
 두 개의 적용 범위 판정기, 비율 제약이 전부 실물이다.
-3D 화면(docs/modeling/index.html, P5)은 아래에 끼워 넣는다. 목표 달성(ok) 추천이
-나오면 Module 3 JSON 을 원료 정보와 묶어 window.__TWIN_INPUT__ 으로 넘긴다.
+3D 화면(module4_digital_twin/module4.html, P5)은 아래에 끼워 넣는다. 추천을 실행하면
+결과(목표 달성 · 목표 미달 · 범위 밖)를 원료 정보와 묶어 window.__TWIN_INPUT__ 으로 넘긴다.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from module3_optimization.domain import build_domains  # noqa: E402
 from module3_optimization.problem import InputError  # noqa: E402
 from module3_optimization.recommend import feed_from_row, load_batches, recommend  # noqa: E402
 
-SCENE = ROOT / "docs/modeling/index.html"
+SCENE = ROOT / "module4_digital_twin/module4.html"
 EVIDENCE_COLS = ("acid_l", "temp_c", "time_hr", "ni_recovery_pct", "co_recovery_pct")
 
 st.set_page_config(page_title="금속 회수율 최적화", page_icon="⚗", layout="wide")
@@ -42,10 +42,11 @@ def boot():
 
 
 def twin_input(r: dict, row: pd.Series) -> dict:
-    """3D 화면(P5)이 읽는 입력 묶음 — 원료 정보 + 실측 근거 + Module 3 JSON 그대로."""
+    """3D 화면(P5)이 읽는 입력 묶음(bundle_version 1) — 원료 정보 + 실측 근거 + Module 3 JSON 그대로."""
     evidence = {c: float(row[c]) for c in EVIDENCE_COLS if pd.notna(row.get(c))}
     return {
-        "scenario_name": f"{r['batch_id']} — Module 3 추천",
+        "bundle_version": "1",
+        "source": "module3",
         "feed": feed_from_row(row),
         # 공정 값이 빈 배치는 실측 근거를 싣지 않는다 (화면이 빈 칸을 그대로 찍는다)
         "evidence": ({"source": "원본 데이터 실측", **evidence}
@@ -149,20 +150,17 @@ st.caption(
 )
 
 if not SCENE.exists():
-    st.error("docs/modeling/index.html 이 없다.")
+    st.error("module4_digital_twin/module4.html 이 없다.")
 else:
     html = SCENE.read_text(encoding="utf-8")
     r = st.session_state.recipe if st.session_state.recipe_key == key else None
-    if r and r["status"] == "ok":
+    if r:
         # </script> 가 문자열 안에 있어도 태그가 닫히지 않게 </ 를 이스케이프한다
         payload = json.dumps(twin_input(r, row), ensure_ascii=False).replace("</", "<\\/")
         html = html.replace("</head>", f"<script>window.__TWIN_INPUT__ = {payload};</script>\n</head>", 1)
         st.caption(f"위 추천 결과({bid})가 3D 화면에 들어가 있다.")
     else:
-        st.caption(
-            "3D 화면은 기본 데모 입력(BP-2025-0074 가정값)을 보여 준다. 목표 달성 레시피가 나오면 "
-            "그 결과로 바뀐다. 목표 미달 · 범위 밖 결과의 화면 표시는 P5 작업 예정이다."
-        )
+        st.caption("3D 화면은 기본 시나리오(BP-2025-0074 정상 추천)를 보여 준다. 추천을 실행하면 그 결과로 바뀐다.")
     components.html(html, height=780, scrolling=False)
 
 st.divider()

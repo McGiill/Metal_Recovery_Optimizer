@@ -187,7 +187,7 @@ Python · Scikit-learn · Pandas · Numpy 뿐이고 3D 도구에 대한 언급�
 | 검증 가능성 | 공장 치수를 코드 상수(`FACTORY` 25 × 17 × 6 m, 1 unit = 1 m)로 생성한다 |
 | 통합 | 모듈 3 의 추천 JSON(schema 1.0)을 그대로 입력으로 받는다 |
 
-구현 위치: [`docs/modeling/index.html`](docs/modeling/index.html) · 실행 방법은 [`README.md`](README.md) 2절.
+구현 위치: [`module4_digital_twin/module4.html`](module4_digital_twin/module4.html) · 상세는 [`module4_digital_twin/README.md`](module4_digital_twin/README.md), 실행 방법은 [`README.md`](README.md) 2절.
 
 ### 6.2 최소 조건 대조
 
@@ -217,14 +217,13 @@ Python · Scikit-learn · Pandas · Numpy 뿐이고 3D 도구에 대한 언급�
 
 화면이 읽는 입력은 모듈 3 `Recipe.to_dict()` JSON 그대로다. 모듈 3 JSON 에는
 원료 등급 · 성분이 없어서, 톤백 색 · 운반할 톤백 · 회수량 계산에 필요한 원료 정보를
-`{feed, evidence, recipe}` 묶음으로 함께 받는다.
+`{bundle_version, feed, evidence, recipe}` 묶음(`bundle_version` 1)으로 함께 받는다.
 
-- **단독으로 열 때** — 데모 입력(BP-2025-0074 실측을 근거로 한 가정값)을 보여 주고, 상단에 "데모 가정값" 표시가 뜬다.
-- **Streamlit 데모 안에서** — 추천이 목표 달성(`ok`)이면 [`app/streamlit_app.py`](app/streamlit_app.py) 가 그 JSON 을 원료 정보와 묶어 `window.__TWIN_INPUT__` 으로 넘기고, 화면은 그 값을 쓴다.
+- **단독으로 열 때** — 기본 시나리오(BP-2025-0074 정상 추천)를 보여 주고, 버튼으로 목표 달성 불가 · 범위 밖 원료 · 입력 오류 시나리오를 바꿔 볼 수 있다.
+- **Streamlit 데모 안에서** — 추천을 실행하면 [`app/streamlit_app.py`](app/streamlit_app.py) 가 결과(목표 달성 · 미달 · 범위 밖)를 원료 정보와 묶어 `window.__TWIN_INPUT__` 으로 넘기고, 화면은 그 값을 쓴다.
 
 ### 6.5 한계
 
-- **목표 미달 · 범위 밖 결과의 화면 표시가 아직 없다** (P5 작업 예정). 그래서 Streamlit 은 이 경우 결과를 넘기지 않고 데모 입력을 보여 준다.
 - 실제 영풍 설비의 치수 · 배치 자료가 없어 일반 습식 제련 설비로 재구성했다 (화면에 "교육용 재구성" 표기).
 - Three.js 를 CDN 에서 불러오므로 인터넷 연결이 필요하다.
 
