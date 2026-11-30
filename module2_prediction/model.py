@@ -63,7 +63,7 @@ class RecoveryModel:
     """Ni·Co 회수율 동시 예측 모델 (금속별 회귀 모델 2개)."""
 
     def __init__(self, model: str = "ridge", policy: str = "A", feature_set: str = "F0",
-                 params: dict | None = None):
+                 params: dict | None = None, arrhenius_k: float = C.DEFAULT_EA_OVER_R_K):
         if model not in MODELS or policy not in POLICIES or feature_set not in C.FEATURE_SETS:
             raise ValueError(f"잘못된 설정: {model}/{policy}/{feature_set}")
         if policy == "B" and model not in NAN_CAPABLE:
@@ -72,11 +72,14 @@ class RecoveryModel:
         self.policy = policy
         self.feature_set = feature_set
         self.params = dict(params or {})
+        self.arrhenius_k = float(arrhenius_k)
         self.model_version = C.MODEL_VERSION
 
     @property
     def name(self) -> str:
         tag = f"{self.model}|{self.policy}|{self.feature_set}"
+        if "arrhenius" in C.FEATURE_SETS[self.feature_set]:
+            tag += f"|EaR={self.arrhenius_k:g}K"
         if self.params:
             tag += "|" + ",".join(f"{k}={v}" for k, v in sorted(self.params.items()))
         return tag
@@ -85,7 +88,8 @@ class RecoveryModel:
         impute_cols = C.COMPOSITION + (C.PROCESS if self.policy in ("A", "C") else [])
         return Pipeline([
             ("impute", GradeMedianImputer(columns=tuple(impute_cols))),
-            ("features", FeatureBuilder(derived=tuple(C.FEATURE_SETS[self.feature_set]))),
+            ("features", FeatureBuilder(derived=tuple(C.FEATURE_SETS[self.feature_set]),
+                                        arrhenius_k=self.arrhenius_k)),
             ("model", make_estimator(self.model, self.params)),
         ])
 
@@ -142,3 +146,21 @@ class RecoveryModel:
         if std is None:
             raise AttributeError("residual_rmse_ 가 설정되지 않음 (train.py 로 저장한 모델만 제공)")
         return np.tile(np.asarray(std, dtype=float), (len(X), 1))
+
+    def predict_interval(self, X: pd.DataFrame, level: float = 0.90,
+                         joint: bool = True) -> tuple[np.ndarray, np.ndarray]:
+        """Conformal 보정 예측구간을 반환한다.
+
+        joint=True는 Ni와 Co가 동시에 구간 안에 드는 비율을 보정한 폭을 사용한다.
+        개발 구간의 시간순 OOF 잔차로 내부 보정한 구간이며 신규 외부 데이터 보장은 아니다.
+        """
+        calibration = getattr(self, "conformal_", None)
+        if calibration is None:
+            raise AttributeError("conformal_ 이 설정되지 않음 (train.py 로 저장한 모델만 제공)")
+        key = f"{float(level):.2f}"
+        table = calibration["joint" if joint else "marginal"]
+        if key not in table:
+            raise ValueError(f"지원하지 않는 예측구간 수준: {level}; 가능={sorted(table)}")
+        pred = self.predict(X)
+        half_width = np.asarray(table[key], dtype=float)
+        return pred - half_width, pred + half_width

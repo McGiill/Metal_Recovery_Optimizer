@@ -40,7 +40,7 @@ cp Youngpoong/영풍그룹_금속회수율최적화_RawMaterialData_학생배포
 |---|---|---|
 | Module 1 전처리 | TODO | P1 |
 | Module 1 특성공학 | TODO | P2 |
-| Module 2 예측 | TODO | P3 |
+| Module 2 예측 | `python -m module2_prediction.train` | P3 |
 | Module 3 최적화 | TODO | P4 |
 | 추가구현 API | TODO | P5 |
 

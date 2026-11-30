@@ -8,9 +8,9 @@
 
 절차 (docs: Module2 개발계획)
   1. 같은 LightGBM 으로 공정 결측 정책 A/B/C × F0/F1 비교 (+ Module 1 전역 대치값 참고)
-  2. 모델별(Ridge/RF/XGBoost/LightGBM) 특징 집합 F0~F4 비교
-  3. 단순한 모델부터 비교해 최종 모델 선택 → 제한된 튜닝
-  4. 개발 구간 전체로 재학습 → 시험 구간 1회 평가, 하위군·목표 영역·중요도·학습곡선
+  2. 모델별(Ridge/RF/XGBoost/LightGBM) 특징 집합 F0~F5 비교
+  3. 단순한 모델부터 비교해 최종 모델 선택 → Arrhenius 민감도 → 제한된 튜닝
+  4. 시험 평가, 등급·목표 판정, conformal 예측구간, 중요도·SHAP·학습곡선
   5. 전체 420행으로 재학습한 모델을 artifacts/ 에 저장 (Module 3 predictor.type: real)
 선택은 모두 개발 구간의 시간순 CV 로만 한다. 시험 구간은 선택에 쓰지 않는다.
 """
@@ -24,8 +24,9 @@ import pandas as pd
 
 from . import config as C
 from .data import check_against_raw, load_module1, split_dev_test
-from .evaluation import (forward_cv, metrics, paired_better, predict_frame, subgroup_table,
-                         summarize)
+from .evaluation import (add_prediction_intervals, calibrate_conformal, forward_cv,
+                         goal_classification_table, interval_coverage_table, metrics,
+                         paired_better, predict_frame, subgroup_table, summarize)
 from .model import NAN_CAPABLE, RecoveryModel
 
 TUNE_GRID = {
@@ -125,7 +126,7 @@ def main() -> None:
     print(f"  → 선택 정책: {policy} (A 대비 F0·F1 모두에서 3/4 fold 이상 개선한 정책: {qualified or '없음'})")
 
     # 2. 모델별 정책 × 특징 집합 (기준: 같은 모델의 A·F0)
-    print("\n[2] 모델별 정책 × 특징 집합 F0~F4")
+    print("\n[2] 모델별 정책 × 특징 집합 F0~F5")
     best_by_model = {"dummy": R.run("2_features", model="dummy", policy="A", feature_set="F0")}
     for m in ("ridge", "rf", "xgb", "lgbm"):
         policies = "ABC" if m in NAN_CAPABLE else "AC"
@@ -142,26 +143,46 @@ def main() -> None:
             final = best_by_model[m]
     print(f"  → 최종 후보: {final['spec']}")
 
-    # 4. 제한된 튜닝
+    # Arrhenius의 3000 K는 공정 온도가 아니라 Ea/R 가정값이다. 실제 물성값이 없으므로
+    # 시험 구간을 보지 않고 개발 CV에서만 후보값 민감도를 확인한다.
     spec = dict(final["spec_args"])
+    if "arrhenius" in C.FEATURE_SETS[spec["feature_set"]]:
+        print("\n[4] Arrhenius Ea/R 민감도 (K)")
+        sensitivity = [R.run("4_arrhenius_sensitivity", **{**spec, "arrhenius_k": k})
+                       for k in C.EA_OVER_R_CANDIDATES_K]
+        final = choose(final, sensitivity)
+        spec = dict(final["spec_args"])
+        spec.setdefault("arrhenius_k", C.DEFAULT_EA_OVER_R_K)
+        pd.DataFrame([{k: v for k, v in row.items() if k not in ("fold_rmse", "spec_args")}
+                      for row in sensitivity]).to_csv(
+            C.OUTPUT_DIR / "arrhenius_sensitivity.csv", index=False, encoding="utf-8-sig"
+        )
+        print(f"  → 선택 Ea/R: {spec.get('arrhenius_k', C.DEFAULT_EA_OVER_R_K):g} K")
+    else:
+        print("\n[4] 최종 후보에 Arrhenius 변수가 없어 Ea/R 민감도 생략")
+
+    # 5. 제한된 튜닝
     if spec["model"] in TUNE_GRID:
-        print(f"\n[4] {spec['model']} 제한 튜닝 {N_TUNE}개 설정")
-        tuned = [R.run("4_tuning", **{**spec, "params": p}) for p in sample_grid(TUNE_GRID[spec["model"]], N_TUNE)]
+        print(f"\n[5] {spec['model']} 제한 튜닝 {N_TUNE}개 설정")
+        tuned = [R.run("5_tuning", **{**spec, "params": p}) for p in sample_grid(TUNE_GRID[spec["model"]], N_TUNE)]
         final = choose(final, tuned)
         spec = dict(final["spec_args"])
     else:
-        print("\n[4] Ridge 는 RidgeCV 가 학습 fold 안에서 alpha 를 고른다. 별도 튜닝 생략")
+        print("\n[5] Ridge 는 RidgeCV 가 학습 fold 안에서 alpha 를 고른다. 별도 튜닝 생략")
     R.run("5_final_ref", m1_filled=True, **spec)
     print(f"  → 최종 설정: {final['spec']}")
 
     cv_table = R.table()
     cv_table.to_csv(C.OUTPUT_DIR / "cv_results.csv", index=False, encoding="utf-8-sig")
 
-    # 5. 시험 구간 1회 평가 (선택 이후)
-    print("\n[5] 시험 구간 평가")
+    # 6. 시험 구간 1회 평가 (선택 이후) + OOF 잔차 기반 예측구간 보정
+    print("\n[6] 시험 구간 평가 · 예측구간 보정")
     model_dev = train_model(dev, **spec)
     test_pred = predict_frame(model_dev, test)
     oof = R.oof[final["spec"]]
+    calibration = calibrate_conformal(oof)
+    oof = add_prediction_intervals(oof, calibration)
+    test_pred = add_prediction_intervals(test_pred, calibration)
     sub = pd.concat([subgroup_table(oof, "dev_cv_oof"), subgroup_table(test_pred, "test")])
     sub.to_csv(C.OUTPUT_DIR / "subgroup_errors.csv", index=False, encoding="utf-8-sig")
     test_primary = metrics(test_pred[test_pred["process_complete"]])
@@ -180,6 +201,19 @@ def main() -> None:
     pd.concat([oof.assign(set="dev_cv_oof"), test_pred.assign(set="test")]).to_csv(
         C.OUTPUT_DIR / "predictions.csv", index=False, encoding="utf-8-sig")
 
+    interval_coverage = pd.concat([
+        interval_coverage_table(oof, "dev_cv_oof", calibration),
+        interval_coverage_table(test_pred, "test", calibration),
+    ], ignore_index=True)
+    interval_coverage.to_csv(C.OUTPUT_DIR / "interval_coverage.csv", index=False,
+                             encoding="utf-8-sig")
+    goal_classification = pd.concat([
+        goal_classification_table(oof, "dev_cv_oof", calibration),
+        goal_classification_table(test_pred, "test", calibration),
+    ], ignore_index=True)
+    goal_classification.to_csv(C.OUTPUT_DIR / "goal_classification.csv", index=False,
+                               encoding="utf-8-sig")
+
     # 목표 영역 사례 (Ni≥95 또는 Co≥90)
     both = pd.concat([oof.assign(set="dev_cv_oof"), test_pred.assign(set="test")])
     goal = both[(both["ni_recovery_pct"] >= C.TARGET_GOAL["ni_recovery_pct"])
@@ -188,20 +222,31 @@ def main() -> None:
         goal[f"{t}_resid"] = goal[t] - goal[f"{t}_pred"]
     goal.to_csv(C.OUTPUT_DIR / "target_region_cases.csv", index=False, encoding="utf-8-sig")
 
-    # 6. 해석 · 학습곡선 · 그림
-    from .explain import learning_curve, make_figures, permutation_table
-    print("\n[6] 중요도 · 학습곡선 · 그림")
+    # 7. 해석 · 학습곡선 · SHAP · 그림
+    from .explain import (learning_curve, make_figures, make_shap_figures,
+                          permutation_table, shap_tables)
+    print("\n[7] 중요도 · 학습곡선 · SHAP · 그림")
     imp = permutation_table(model_dev, test[test["process_complete"]])
     imp.to_csv(C.OUTPUT_DIR / "permutation_importance_test.csv", index=False, encoding="utf-8-sig")
     lc = learning_curve(spec, dev)
     lc.to_csv(C.OUTPUT_DIR / "learning_curve.csv", index=False, encoding="utf-8-sig")
     make_figures(cv_table, oof, test_pred, lc, imp)
 
-    # 7. 전체 420행 재학습 → Module 3 용 저장
+    shap_values, shap_importance = shap_tables(
+        model_dev, dev[dev["process_complete"]], test[test["process_complete"]]
+    )
+    shap_values.to_csv(C.OUTPUT_DIR / "shap_values_test.csv", index=False, encoding="utf-8-sig")
+    shap_importance.to_csv(C.OUTPUT_DIR / "shap_importance_test.csv", index=False,
+                           encoding="utf-8-sig")
+    make_shap_figures(shap_values, shap_importance)
+
+    # 8. 전체 420행 재학습 → Module 3 용 저장
     final_model = train_model(df, **spec)
     prim = oof[oof["process_complete"]]
     final_model.residual_rmse_ = [metrics(prim)["rmse_ni"], metrics(prim)["rmse_co"]]
-    final_model.trained_rows_ = len(df)
+    final_model.conformal_ = calibration
+    final_model.source_rows_ = len(df)
+    final_model.trained_rows_ = final_model.n_train_
     C.MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(final_model, C.MODEL_PATH)
 
@@ -212,6 +257,12 @@ def main() -> None:
         "cv_final_detail": {k: v for k, v in final.items() if k.startswith("primary") or k.startswith("all_rows")},
         "test_primary": test_primary, "test_all_rows": metrics(test_pred),
         "residual_rmse_for_predict_std": final_model.residual_rmse_,
+        "conformal": calibration,
+        "arrhenius_ea_over_r_k": spec.get("arrhenius_k", C.DEFAULT_EA_OVER_R_K)
+            if "arrhenius" in C.FEATURE_SETS[spec["feature_set"]] else None,
+        "arrhenius_activation_energy_kj_mol": round(
+            spec.get("arrhenius_k", C.DEFAULT_EA_OVER_R_K) * 8.314462618 / 1000, 3
+        ) if "arrhenius" in C.FEATURE_SETS[spec["feature_set"]] else None,
         "model_path": str(C.MODEL_PATH.relative_to(C.ROOT)),
         "target_region_cases": int(len(goal)),
         "runtime_sec": round(time.time() - t0, 1),
