@@ -5,7 +5,8 @@
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import (confusion_matrix, mean_absolute_error, mean_squared_error,
+                             precision_recall_fscore_support, r2_score)
 from sklearn.model_selection import TimeSeriesSplit
 
 from . import config as C
@@ -102,4 +103,129 @@ def paired_better(cand: dict, base: dict, min_wins: int = 3) -> bool:
 def subgroup_table(frame: pd.DataFrame, label: str) -> pd.DataFrame:
     rows = [{"set": label, "subgroup": s, **metrics(frame[sel(frame)])} for s, sel in SUBGROUPS.items()]
     rows += [{"set": label, "subgroup": f"grade_{g}", **metrics(f)} for g, f in frame.groupby("grade")]
+    return pd.DataFrame(rows)
+
+
+def _conformal_quantile(values: np.ndarray, level: float) -> float:
+    """유한 표본 보정을 적용한 split-conformal 분위수(method='higher')."""
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    if not len(values):
+        raise ValueError("conformal 보정에 사용할 유효 잔차가 없음")
+    q = min(1.0, np.ceil((len(values) + 1) * float(level)) / len(values))
+    return float(np.quantile(values, q, method="higher"))
+
+
+def calibrate_conformal(oof: pd.DataFrame, levels=C.INTERVAL_LEVELS) -> dict:
+    """시간순 CV의 OOF 절대잔차로 금속별·동시 예측구간 폭을 보정한다.
+
+    marginal은 금속별 포함률, joint는 Ni·Co가 동시에 포함될 비율을 목표로 한다.
+    joint는 금속별 RMSE로 잔차 크기를 정규화한 뒤 최대값을 사용한다.
+    """
+    valid = oof[oof["process_complete"].astype(bool)].dropna(
+        subset=[f"{t}_pred" for t in C.TARGETS]
+    )
+    actual = valid[C.TARGETS].to_numpy(float)
+    pred = valid[[f"{t}_pred" for t in C.TARGETS]].to_numpy(float)
+    abs_error = np.abs(actual - pred)
+    scale = np.sqrt(np.mean((actual - pred) ** 2, axis=0))
+    if np.any(scale <= 0):
+        raise ValueError("joint conformal 보정의 RMSE scale이 0 이하")
+    joint_score = np.max(abs_error / scale, axis=1)
+    marginal, joint = {}, {}
+    for level in levels:
+        key = f"{float(level):.2f}"
+        marginal[key] = [_conformal_quantile(abs_error[:, j], level) for j in range(2)]
+        joint[key] = (_conformal_quantile(joint_score, level) * scale).tolist()
+    return {
+        "method": "time_ordered_oof_conformal",
+        "calibration_rows": int(len(valid)),
+        "levels": [float(v) for v in levels],
+        "rmse_scale": scale.tolist(),
+        "marginal": marginal,
+        "joint": joint,
+        "note": "internal calibration; validate again on new future batches",
+    }
+
+
+def add_prediction_intervals(frame: pd.DataFrame, calibration: dict) -> pd.DataFrame:
+    """예측 프레임에 marginal/joint 하한·상한을 추가한다."""
+    out = frame.copy()
+    for mode in ("marginal", "joint"):
+        for key, widths in calibration[mode].items():
+            pct = int(round(float(key) * 100))
+            for j, target in enumerate(C.TARGETS):
+                prefix = target.split("_")[0]
+                pred_col = f"{target}_pred"
+                out[f"{prefix}_{mode}_lower_{pct}"] = out[pred_col] - float(widths[j])
+                out[f"{prefix}_{mode}_upper_{pct}"] = out[pred_col] + float(widths[j])
+    return out
+
+
+def interval_coverage_table(frame: pd.DataFrame, label: str, calibration: dict) -> pd.DataFrame:
+    """전체와 등급별 예측구간의 경험적 포함률을 계산한다."""
+    rows = []
+    scopes = {"all": frame}
+    scopes.update({f"grade_{g}": part for g, part in frame.groupby("grade")})
+    for scope, part in scopes.items():
+        valid = part.dropna(subset=[f"{t}_pred" for t in C.TARGETS])
+        for mode in ("marginal", "joint"):
+            for key, widths in calibration[mode].items():
+                level = float(key)
+                hits = []
+                for j, target in enumerate(C.TARGETS):
+                    err = np.abs(valid[target] - valid[f"{target}_pred"])
+                    hits.append((err <= float(widths[j])).to_numpy())
+                rows.append({
+                    "set": label, "scope": scope, "mode": mode, "nominal_level": level,
+                    "n": int(len(valid)), "ni_coverage": float(hits[0].mean()) if len(valid) else np.nan,
+                    "co_coverage": float(hits[1].mean()) if len(valid) else np.nan,
+                    "joint_coverage": float(np.logical_and(*hits).mean()) if len(valid) else np.nan,
+                    "ni_half_width": float(widths[0]), "co_half_width": float(widths[1]),
+                })
+    return pd.DataFrame(rows)
+
+
+def goal_classification_table(frame: pd.DataFrame, label: str, calibration: dict | None = None,
+                              level: float = 0.90) -> pd.DataFrame:
+    """Ni, Co, 동시 목표의 점예측·보수적 하한 판정을 평가한다."""
+    rows = []
+    valid = frame.dropna(subset=[f"{t}_pred" for t in C.TARGETS]).copy()
+    scopes = {"all": valid}
+    scopes.update({f"grade_{g}": part for g, part in valid.groupby("grade")})
+    decisions = {"point": None}
+    if calibration is not None:
+        decisions[f"joint_lower_{int(level * 100)}"] = calibration["joint"][f"{level:.2f}"]
+    for scope, part in scopes.items():
+        actual_by_target = {
+            "ni": part["ni_recovery_pct"] >= C.TARGET_GOAL["ni_recovery_pct"],
+            "co": part["co_recovery_pct"] >= C.TARGET_GOAL["co_recovery_pct"],
+        }
+        actual_by_target["both"] = actual_by_target["ni"] & actual_by_target["co"]
+        for decision, widths in decisions.items():
+            ni_pred = part["ni_recovery_pct_pred"]
+            co_pred = part["co_recovery_pct_pred"]
+            if widths is not None:
+                ni_pred = ni_pred - float(widths[0])
+                co_pred = co_pred - float(widths[1])
+            predicted = {
+                "ni": ni_pred >= C.TARGET_GOAL["ni_recovery_pct"],
+                "co": co_pred >= C.TARGET_GOAL["co_recovery_pct"],
+            }
+            predicted["both"] = predicted["ni"] & predicted["co"]
+            for target in ("ni", "co", "both"):
+                actual, pred = actual_by_target[target], predicted[target]
+                tn, fp, fn, tp = confusion_matrix(actual, pred, labels=[False, True]).ravel()
+                precision, recall, f1, _ = precision_recall_fscore_support(
+                    actual, pred, average="binary", zero_division=0
+                )
+                n = len(part)
+                rows.append({
+                    "set": label, "scope": scope, "decision": decision, "target": target,
+                    "n": int(n), "actual_positive": int(actual.sum()),
+                    "predicted_positive": int(pred.sum()), "tn": int(tn), "fp": int(fp),
+                    "fn": int(fn), "tp": int(tp),
+                    "accuracy": float((tn + tp) / n) if n else np.nan,
+                    "precision": float(precision), "recall": float(recall), "f1": float(f1),
+                })
     return pd.DataFrame(rows)

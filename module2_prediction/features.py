@@ -58,8 +58,15 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
     파생 변수는 Module 1 add_features() 를 그대로 쓴다. 공정 값이 NaN 이면 파생 값도 NaN.
     """
 
-    def __init__(self, derived=()):
+    def __init__(self, derived=(), arrhenius_k=C.DEFAULT_EA_OVER_R_K):
         self.derived = derived
+        self.arrhenius_k = arrhenius_k
+
+    def __setstate__(self, state):
+        # arrhenius_k 가 생기기 전(p3-v0.1)에 저장한 모델에는 이 속성이 없다.
+        # 그때는 3000 K 고정이었으므로 같은 값으로 채워 예전 모델 파일도 그대로 읽는다.
+        state.setdefault("arrhenius_k", C.DEFAULT_EA_OVER_R_K)
+        super().__setstate__(state)
 
     def fit(self, X, y=None):
         self.feature_names_ = C.FEATURE_COLS + list(self.derived)
@@ -67,6 +74,12 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
 
     def transform(self, X):
         out = add_features(X[C.FEATURE_COLS], feature_cols=list(self.derived)) if self.derived else X
+        if "arrhenius" in self.derived:
+            # Module 1은 3000 K를 고정하지만 Module 2에서는 이 가정값의 민감도를 검증한다.
+            temp = pd.to_numeric(X["temp_c"], errors="coerce")
+            kelvin = (temp + 273.15).where(temp + 273.15 > 0)
+            out = out.copy()
+            out["arrhenius"] = np.exp(-float(self.arrhenius_k) / kelvin)
         return out[self.feature_names_].astype(float)
 
     def get_feature_names_out(self, input_features=None):

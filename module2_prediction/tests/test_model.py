@@ -9,6 +9,8 @@ import pytest
 
 from module2_prediction import config as C
 from module2_prediction.data import check_against_raw, load_module1, split_dev_test
+from module2_prediction.evaluation import (calibrate_conformal, forward_cv,
+                                           goal_classification_table)
 from module2_prediction.features import FeatureBuilder, GradeMedianImputer
 from module2_prediction.inference import mix_materials, predict_batch
 from module2_prediction.model import RecoveryModel
@@ -96,3 +98,27 @@ def test_mix_materials_weighted_average():
     assert mix["co_pct"] == pytest.approx(13.0)
     assert mix["ni_pct"] == pytest.approx(0.7 * 10 + 0.3 * 30)
     assert mix["grade"] is None and mix["feed_kg"] == 150.0
+
+
+def test_arrhenius_k_changes_temperature_transform(df):
+    row = df[df["temp_c"].notna()].head(1)
+    low = FeatureBuilder(("arrhenius",), arrhenius_k=1500).fit_transform(row)
+    high = FeatureBuilder(("arrhenius",), arrhenius_k=6000).fit_transform(row)
+    assert low["arrhenius"].iloc[0] > high["arrhenius"].iloc[0] > 0
+
+
+def test_conformal_interval_and_goal_evaluation(df):
+    dev, test = split_dev_test(df)
+    make = lambda: RecoveryModel("ridge", "C", "F5", arrhenius_k=3000)
+    oof = forward_cv(make, dev)
+    calibration = calibrate_conformal(oof)
+    model = make().fit(dev, dev[C.TARGETS])
+    model.conformal_ = calibration
+    sample = test[test["process_complete"]].head(3)
+    lower, upper = model.predict_interval(sample, level=0.90, joint=True)
+    pred = model.predict(sample)
+    assert lower.shape == upper.shape == pred.shape == (3, 2)
+    assert np.all(lower < pred) and np.all(pred < upper)
+    table = goal_classification_table(oof, "dev", calibration)
+    assert set(table["decision"]) == {"point", "joint_lower_90"}
+    assert set(table["target"]) == {"ni", "co", "both"}

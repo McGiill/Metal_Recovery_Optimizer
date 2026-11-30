@@ -66,10 +66,23 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
     rejected = ok & np.isnan(pred).any(axis=1)
     flag(rejected, "invalid_input", "모델 정책상 공정 결측 입력은 예측하지 않음")
 
-    return pd.DataFrame({
+    result = {
         "ni_recovery_pct_pred": pred[:, 0], "co_recovery_pct_pred": pred[:, 1],
         "status": status, "warnings": warn.map("; ".join), "model_version": model.model_version,
-    }, index=X.index)
+    }
+    if hasattr(model, "conformal_"):
+        lower, upper = model.predict_interval(X, level=0.90, joint=True)
+        # 보정 구간은 학습 적용 범위 안의 정상 입력에만 제시한다.
+        unreliable = (status != "ok").to_numpy()
+        lower[unreliable] = np.nan
+        upper[unreliable] = np.nan
+        result.update({
+            "ni_recovery_pct_lower_90": lower[:, 0],
+            "ni_recovery_pct_upper_90": upper[:, 0],
+            "co_recovery_pct_lower_90": lower[:, 1],
+            "co_recovery_pct_upper_90": upper[:, 1],
+        })
+    return pd.DataFrame(result, index=X.index)
 
 
 def mix_materials(a: dict, b: dict, ratio_a: float, total_feed_kg: float,
