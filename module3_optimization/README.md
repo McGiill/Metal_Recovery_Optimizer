@@ -159,7 +159,7 @@ Recipe.to_dict() -> dict      # 아래 JSON
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "status": "ok",
   "batch_id": "BP-2025-0412",
   "target": { "ni_recovery_pct": 95.0, "co_recovery_pct": 90.0 },
@@ -173,6 +173,7 @@ Recipe.to_dict() -> dict      # 아래 JSON
   "similar_batches": 7,
   "domain_distance": 0.84,
   "message": "목표 달성 가능",
+  "warnings": ["온도 95 ℃는 예측 모델 학습 범위(40.74 ~ 94.66 ℃) 밖 — 검증 실험 권장"],
   "meta": {
     "algorithm": "grid", "n_evals": 93240, "elapsed_ms": 820,
     "model_version": "mock_analytic", "config_hash": "…", "generated_at": "…"
@@ -187,6 +188,10 @@ Recipe.to_dict() -> dict      # 아래 JSON
 | `out_of_domain` | 원료 자체가 학습 범위 밖 | `null` | `null` |
 
 (수치는 형식 예시다.)
+
+**`warnings` (schema 1.1, 2026-11-30 추가).** 추천 조건이 예측 모델(Module 2) 학습 범위(변수별 1~99 백분위) 밖이면 문구가 담긴다. 없으면 `[]`.
+공정 조건(황산 · 온도 · 시간)은 "검증 실험 권장", 원료 성분 · 투입량은 "예측 신뢰도 낮음". 경고가 있으면 `confidence`가 한 단계 내려간다.
+`config.yaml` `model_range.mode: exclude`로 바꾸면 범위 밖 공정 조건을 후보에서 아예 뺀다 (기본 `flag`). 기존 키는 1.0과 같다.
 
 ---
 
@@ -341,7 +346,7 @@ module3_optimization/
 | 2026-11-16 | 탐색 온도 상한 95 ℃ 확정 | 멘토: 95 ℃는 유해가스가 나오기 전 온도, 더 올리면 설비 교체 비용이 커 이득이 적다 | 확정 (멘토) |
 | 2026-11-16 | 목표 함수에 시약 · 온도 · 시간 비용을 모두 반영 | 멘토: 회사 입장에서 셋 다 비용. 단가는 공개 자료 + 설비 규모 가정으로 추정, 온도 비용은 비선형일 수 있음 | 방향 확정, 구현 전 ([COST_BASED_OPTIMIZATION.md](COST_BASED_OPTIMIZATION.md)) |
 | 2026-11-18 | Grid 선택 근거에서 "트리 모델 = 기울기 0" 제거 | P3 최종 모델이 Ridge. 나머지 근거(전수 탐색 · 현장 단위 · 불연속 제약 · 모델 독립성)로 Grid 유지 | 확정 |
-| 2026-11-30 | 학습 범위(99 백분위) 경계 조건은 제외하지 않고 "검증 실험 권장"으로 표시 + 신뢰도 하향 | 95 ℃ 상한 확정(멘토), 외삽 폭이 0.1 ℃ · 0.02 hr 수준, 단가 반영 시 95 ℃ 쏠림 감소 예상 | 권장안, 구현 전 ([DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) 1단계) |
+| 2026-11-30 | 학습 범위(99 백분위) 경계 조건은 제외하지 않고 "검증 실험 권장"으로 표시 + 신뢰도 하향 | 95 ℃ 상한 확정(멘토), 외삽 폭이 0.1 ℃ · 0.02 hr 수준, 단가 반영 시 95 ℃ 쏠림 감소 예상 | **구현** — `model_range.mode: flag` 기본, `exclude` 전환 가능, 출력 schema 1.1 `warnings` ([DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) 1단계) |
 
 ---
 

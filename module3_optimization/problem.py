@@ -22,7 +22,12 @@ import pandas as pd
 
 from module3_optimization import constraints as C
 from module3_optimization.config import get, load_config
-from module3_optimization.predictors import PRED_COLS, Predictor, build_predictor
+from module3_optimization.predictors import (
+    PRED_COLS,
+    RANGE_COLS,
+    Predictor,
+    build_predictor,
+)
 
 if TYPE_CHECKING:
     from module3_optimization.domain import DomainChecker
@@ -47,7 +52,9 @@ STATUS_OK = "ok"
 STATUS_INFEASIBLE = "infeasible"
 STATUS_OUT_OF_DOMAIN = "out_of_domain"
 STATUSES = (STATUS_OK, STATUS_INFEASIBLE, STATUS_OUT_OF_DOMAIN)
-SCHEMA_VERSION = "1.0"
+# 1.1 (2026-11-30): "warnings" 추가 (예측 모델 학습 범위 밖 경고). 기존 키는 그대로.
+SCHEMA_VERSION = "1.1"
+MODEL_RANGE_MODES = ("flag", "exclude")
 
 
 class InputError(ValueError):
@@ -172,6 +179,13 @@ class Problem:
     def model_version(self) -> str:
         return getattr(self.predictor, "name", type(self.predictor).__name__)
 
+    @property
+    def model_range_mode(self) -> str:
+        mode = get(self.cfg, "model_range.mode", "flag")
+        if mode not in MODEL_RANGE_MODES:
+            raise ValueError(f"model_range.mode 는 {MODEL_RANGE_MODES} 중 하나: {mode}")
+        return mode
+
     # ── 평가 ────────────────────────────────────────────────
 
     def evaluate(self, U: pd.DataFrame) -> pd.DataFrame:
@@ -196,6 +210,9 @@ class Problem:
         pred = pred.set_axis(U.index)
 
         out = pd.concat([U, pred[PRED_COLS]], axis=1)
+        # 예측 모델 학습 범위 판정 (선택 열). 범위 정보가 없는 예측기는 '범위 안'으로 본다.
+        for col in RANGE_COLS:
+            out[col] = pred[col].astype(bool) if col in pred else True
         out["acid_per_feed"] = out["acid_l"] / self.feed["feed_kg"]
         out["uncertainty"] = out["ni_std"] + out["co_std"]
 
@@ -269,6 +286,15 @@ class Problem:
                 out["domain_distance"], hi=self.domain.threshold
             )
 
+        # 예측 모델 학습 범위: exclude 모드에서만 제약. flag 모드는 recommend 가 경고로 처리한다.
+        # 원료 범위(range_feed_ok)는 고를 수 없는 값이라 제약에 넣지 않는다.
+        if self.model_range_mode == "exclude":
+            in_range = out["range_process_ok"]
+            results["model_range"] = (
+                in_range,
+                pd.Series(0.0, index=out.index).where(in_range, 1.0),
+            )
+
         results["target_ni"] = C.target(
             out, "ni_judged", self.target["ni_recovery_pct"]
         )
@@ -295,6 +321,8 @@ class Recipe:
     similar_batches: int | None = None
     domain_distance: float | None = None
     message: str = ""
+    # 예측 모델 학습 범위 밖 등 경고 (문자열 목록)
+    warnings: list = field(default_factory=list)
     meta: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -314,6 +342,7 @@ class Recipe:
             "similar_batches": self.similar_batches,
             "domain_distance": self.domain_distance,
             "message": self.message,
+            "warnings": list(self.warnings),
             "meta": self.meta,
         }
 

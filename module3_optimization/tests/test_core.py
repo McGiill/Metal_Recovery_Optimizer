@@ -87,6 +87,124 @@ def test_adapter_rejects_wrong_shape():
         RecoveryModelAdapter(Bad()).predict(pd.DataFrame({"a": [1, 2]}))
 
 
+# ── 예측 모델 학습 범위 (1~99 백분위) ──────────────────────
+
+_FEATURES = [
+    "ni_pct", "co_pct", "li_pct", "mn_pct", "cu_pct", "fe_pct", "al_pct",
+    "feed_kg", "acid_l", "temp_c", "time_hr",
+]  # fmt: skip
+
+
+class _RangedModel:
+    """Module 2 RecoveryModel 처럼 feature_range_ 를 가진 더미 (실제 모델 파일 없이)."""
+
+    model_version = "test-ranged"
+    feature_range_ = pd.DataFrame(
+        {
+            "p01": [0, 0, 0, 0, 0, 0, 0, 80.6, 421.4, 40.74, 1.05],
+            "p99": [40, 20, 10, 20, 6, 6, 7, 198.6, 1487.1, 94.66, 7.91],
+        },
+        index=_FEATURES,
+    )
+
+    def predict(self, X):
+        return np.column_stack([np.full(len(X), 96.0), np.full(len(X), 91.0)])
+
+
+def _ranged_rows(feed_a):
+    base = {k: v for k, v in feed_a.items() if k != "batch_id"}
+    return pd.DataFrame(
+        [
+            {**base, "acid_l": 800.0, "temp_c": 90.0, "time_hr": 6.0},  # 모두 범위 안
+            {**base, "acid_l": 800.0, "temp_c": 95.0, "time_hr": 6.0},  # 온도만 범위 밖
+            {**base, "acid_l": 800.0, "temp_c": 90.0, "time_hr": 6.0, "cu_pct": 6.5},
+        ],
+        index=[5, 9, 2],
+    )
+
+
+def test_adapter_flags_model_range_like_module2(feed_a):
+    out = RecoveryModelAdapter(_RangedModel()).predict(_ranged_rows(feed_a))
+    assert list(out.index) == [5, 9, 2]
+    assert out["range_process_ok"].tolist() == [True, False, True]
+    assert out["range_feed_ok"].tolist() == [True, True, False]
+
+
+def test_adapter_range_violations_lists_columns(feed_a):
+    adapter = RecoveryModelAdapter(_RangedModel())
+    rows = _ranged_rows(feed_a)
+    assert adapter.range_violations(rows.iloc[[0]]) == []
+    (v,) = adapter.range_violations(rows.iloc[[1]])
+    assert (v["kind"], v["column"], v["value"], v["p99"]) == (
+        "process",
+        "temp_c",
+        95.0,
+        94.66,
+    )
+    (v,) = adapter.range_violations(rows.iloc[[2]])
+    assert (v["kind"], v["column"]) == ("feed", "cu_pct")
+
+
+def test_adapter_without_range_info_adds_no_range_columns():
+    X = pd.DataFrame({"a": [1, 2]})
+    out = RecoveryModelAdapter(_DummyModel()).predict(X)
+    assert not {"range_process_ok", "range_feed_ok"} & set(out.columns)
+    assert RecoveryModelAdapter(_DummyModel()).range_violations(X) == []
+
+
+class _TempLimitedPredictor:
+    """95 ℃ 이상을 학습 범위 밖으로 표시하는 예측기 (Problem 단위 테스트용)."""
+
+    name = "temp-limited"
+
+    def predict(self, X):
+        return pd.DataFrame(
+            {
+                "ni_pred": 96.0,
+                "co_pred": 91.0,
+                "ni_std": 0.0,
+                "co_std": 0.0,
+                "range_process_ok": (X["temp_c"] < 95).to_numpy(),
+                "range_feed_ok": True,
+            },
+            index=X.index,
+        )
+
+
+@pytest.mark.parametrize("mode", ["flag", "exclude"])
+def test_model_range_mode_flag_keeps_exclude_removes(feed_a, mode):
+    cfg = unit_config({"model_range": {"mode": mode}, "domain": {"enabled": False}})
+    problem = Problem(feed=feed_a, cfg=cfg, predictor=_TempLimitedPredictor())
+    out = problem.evaluate(
+        pd.DataFrame(
+            {"acid_l": [800.0, 800.0], "temp_c": [90.0, 95.0], "time_hr": [6.0, 6.0]}
+        )
+    )
+    assert out["range_process_ok"].tolist() == [True, False]
+    if mode == "flag":  # 표시만: 95 ℃도 후보로 남는다
+        assert "ok_model_range" not in out
+        assert out["feasible"].tolist() == [True, True]
+    else:  # 제외: 필수 제약이라 대체 해(hard_ok)에서도 빠진다
+        assert out["feasible"].tolist() == [True, False]
+        assert out["hard_ok"].tolist() == [True, False]
+
+
+def test_predictor_without_range_columns_counts_as_in_range(cfg, feed_a):
+    out = Problem.from_config(feed_a, cfg).evaluate(
+        pd.DataFrame({"acid_l": [800.0], "temp_c": [95.0], "time_hr": [8.0]})
+    )
+    assert out["range_process_ok"].all() and out["range_feed_ok"].all()
+
+
+def test_unknown_model_range_mode_is_rejected(feed_a):
+    cfg = unit_config({"model_range": {"mode": "drop"}})
+    problem = Problem.from_config(feed_a, cfg)
+    with pytest.raises(ValueError):
+        problem.evaluate(
+            pd.DataFrame({"acid_l": [800.0], "temp_c": [90.0], "time_hr": [6.0]})
+        )
+
+
 # ── 입력 검증 · 설정 ────────────────────────────────────
 
 

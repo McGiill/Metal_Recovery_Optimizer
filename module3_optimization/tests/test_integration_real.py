@@ -18,7 +18,11 @@ import pytest
 
 from module3_optimization.config import get, load_config
 from module3_optimization.domain import build_domains
-from module3_optimization.predictors import RecoveryModelAdapter, build_predictor
+from module3_optimization.predictors import (
+    PRED_COLS,
+    RecoveryModelAdapter,
+    build_predictor,
+)
 from module3_optimization.problem import DECISION_VARS, InputError, Problem
 from module3_optimization.recommend import load_batches, recommend, recommend_all
 from module3_optimization.tests.conftest import FEED_A, FEED_C
@@ -66,7 +70,9 @@ def test_real_predictor_loads_and_predicts(cfg):
         U.assign(**{k: v for k, v in FEED_A.items() if k != "batch_id"})
     )
     assert list(pred.index) == list(U.index)
-    assert np.isfinite(pred.to_numpy()).all()
+    assert np.isfinite(pred[PRED_COLS].to_numpy(dtype=float)).all()
+    # 실제 모델은 학습 범위표가 있으므로 범위 판정 열(선택 열)도 돌려준다. 95 ℃ > p99 94.66 ℃
+    assert pred["range_process_ok"].tolist() == [True, True, False]
     assert (pred[["ni_std", "co_std"]] > 0).all().all()  # 행별 불확실성이 실제로 온다
 
 
@@ -135,3 +141,40 @@ def test_real_batches_run_end_to_end(cfg):
             assert all(
                 np.isfinite(v) for m in r.prediction.values() for v in m.values()
             )
+
+
+def _outside_process_range(cfg, recipe: dict) -> list[str]:
+    rng = build_predictor(cfg).feature_range
+    return [
+        c
+        for c in ("acid_l", "temp_c", "time_hr")
+        if not rng.loc[c, "p01"] <= recipe[c] <= rng.loc[c, "p99"]
+    ]
+
+
+def test_real_flag_mode_warns_on_model_range_boundary(cfg, domains):
+    """flag(기본): 학습 범위 밖 공정 조건이면 경고가 붙고 신뢰도는 high 가 아니다."""
+    process, feed_dom = domains
+    r = recommend(
+        dict(FEED_A), cfg=cfg, algo=ALGO, domain=process, feed_domain=feed_dom
+    )
+    if r.recipe is None:
+        pytest.skip("추천 조건 없음")
+    outside = _outside_process_range(cfg, r.recipe)
+    process_warnings = [w for w in r.warnings if "검증 실험 권장" in w]
+    assert len(process_warnings) == len(outside)
+    if r.warnings:
+        assert r.confidence != "high"
+    _strict_json(r)
+
+
+def test_real_exclude_mode_keeps_process_inside_model_range(cfg, domains):
+    process, feed_dom = domains
+    cfg_ex = {**cfg, "model_range": {"mode": "exclude"}}
+    r = recommend(
+        dict(FEED_A), cfg=cfg_ex, algo=ALGO, domain=process, feed_domain=feed_dom
+    )
+    if r.recipe is None:
+        pytest.skip("추천 조건 없음")
+    assert _outside_process_range(cfg, r.recipe) == []
+    assert not any("검증 실험 권장" in w for w in r.warnings)

@@ -125,12 +125,14 @@ def recommend(
                 message="유효한 예측과 박스 · 비율 · 적용 범위 제약을 모두 만족하는 공정 조건이 없습니다.",
             )
 
-    # 5. 예측 구간 · 신뢰도
+    # 5. 예측 구간 · 신뢰도 · 학습 범위 경고
     z = get(cfg, "uncertainty.interval_z", 1.645)
+    x_row = _feature_row(problem, row)
     similar = None
     if domain is not None:
-        similar = int(domain.similar_count(_feature_row(problem, row))[0])
+        similar = int(domain.similar_count(x_row)[0])
     has_std = bool(row["ni_std"] > 0 or row["co_std"] > 0)
+    warnings = range_warnings(predictor, x_row)
 
     recipe = {var: _num(row[var]) for var in DECISION_VARS}
     recipe["acid_per_feed"] = round(float(row["acid_per_feed"]), 2)
@@ -150,7 +152,9 @@ def recommend(
         recipe=recipe,
         prediction=prediction,
         shortfall=shortfall,
-        confidence=grade_confidence(cfg, status, similar, has_std),
+        confidence=grade_confidence(
+            cfg, status, similar, has_std, in_model_range=not warnings
+        ),
         similar_batches=similar,
         domain_distance=(
             round(float(row["domain_distance"]), 3)
@@ -158,6 +162,7 @@ def recommend(
             else None
         ),
         message=_message(status, clean, row, shortfall),
+        warnings=warnings,
     )
 
 
@@ -193,21 +198,70 @@ def grade_confidence(
     status: str,
     similar: int | None,
     has_std: bool,
+    in_model_range: bool = True,
 ) -> str:
     """high / medium / low. 임계값은 config.yaml confidence.
 
     목표 여유(margin)는 쓰지 않는다. 비용 최소해는 정의상 목표 경계 위에 있어 여유가
     항상 0 에 가깝고, 안전 여유는 이미 확률 제약(μ − 1.28σ)에 들어 있다.
+    예측 모델 학습 범위 밖 조건이면 한 단계 내린다 (high → medium → low).
     """
     if status != STATUS_OK:
         return "low"
     if similar is None:  # 적용 범위 판정기 없음 → 근거 부족
-        return "medium"
-    if has_std and similar >= get(cfg, "confidence.high_similar", 5):
-        return "high"
-    if similar >= get(cfg, "confidence.medium_similar", 2):
-        return "medium"
-    return "low"
+        level = "medium"
+    elif has_std and similar >= get(cfg, "confidence.high_similar", 5):
+        level = "high"
+    elif similar >= get(cfg, "confidence.medium_similar", 2):
+        level = "medium"
+    else:
+        level = "low"
+    if not in_model_range:
+        level = {"high": "medium", "medium": "low", "low": "low"}[level]
+    return level
+
+
+# 경고 문구용 이름 · 단위
+RANGE_LABELS = {
+    "acid_l": ("황산", " L"),
+    "temp_c": ("온도", " ℃"),
+    "time_hr": ("시간", " hr"),
+    "feed_kg": ("원료 투입량", " kg"),
+    "ni_pct": ("Ni 함량", "%"),
+    "co_pct": ("Co 함량", "%"),
+    "li_pct": ("Li 함량", "%"),
+    "mn_pct": ("Mn 함량", "%"),
+    "cu_pct": ("Cu 불순물", "%"),
+    "fe_pct": ("Fe 불순물", "%"),
+    "al_pct": ("Al 불순물", "%"),
+}
+
+
+def range_warnings(predictor, x_row: pd.DataFrame) -> list[str]:
+    """추천 조건이 예측 모델 학습 범위(1~99 백분위) 밖이면 경고 문구 목록.
+
+    공정 조건은 "검증 실험 권장", 원료는 "예측 신뢰도 낮음". 범위 정보가 없는 예측기는 [].
+    """
+    violations = getattr(predictor, "range_violations", None)
+    if violations is None:
+        return []
+
+    def fmt(v: float) -> str:
+        return f"{round(v, 2):g}"
+
+    out = []
+    for v in violations(x_row):
+        name, unit = RANGE_LABELS.get(v["column"], (v["column"], ""))
+        span = f"{fmt(v['p01'])} ~ {fmt(v['p99'])}{unit}"
+        if v["kind"] == "process":
+            out.append(
+                f"{name} {fmt(v['value'])}{unit}는 예측 모델 학습 범위({span}) 밖 — 검증 실험 권장"
+            )
+        else:
+            out.append(
+                f"원료 {name} {fmt(v['value'])}{unit}는 예측 모델 학습 범위({span}) 밖 — 예측 신뢰도 낮음"
+            )
+    return out
 
 
 def _message(status: str, feed: dict, row: pd.Series, shortfall: dict | None) -> str:

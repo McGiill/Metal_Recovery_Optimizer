@@ -6,6 +6,7 @@ import pytest
 from module3_optimization import report
 from module3_optimization.domain import build_domains
 from module3_optimization.optimizers import GridSearch
+from module3_optimization.predictors import MockAnalyticPredictor
 from module3_optimization.problem import InputError, Problem
 from module3_optimization.recommend import feed_from_row, recommend
 from module3_optimization.tests.conftest import unit_config
@@ -213,3 +214,89 @@ def test_feed_from_row_turns_nan_into_none(feed_a):
     row = pd.Series({**feed_a, "co_pct": float("nan"), "grade": "A"})
     feed = feed_from_row(row)
     assert feed["co_pct"] is None and feed["grade"] == "A"
+
+
+# ── 예측 모델 학습 범위 경고 (DEVELOPMENT_PLAN 1단계) ───────
+
+
+class _RangeAwareMock(MockAnalyticPredictor):
+    """가짜 해석 모델 + 실제 Module 2 처럼 온도 99 백분위(94.66 ℃) 초과를 범위 밖으로 표시."""
+
+    T_P01, T_P99 = 40.74, 94.66
+
+    def predict(self, X):
+        out = super().predict(X)
+        out["range_process_ok"] = (X["temp_c"] <= self.T_P99).to_numpy()
+        out["range_feed_ok"] = True
+        return out
+
+    def range_violations(self, X):
+        t = float(X.iloc[0]["temp_c"])
+        if t <= self.T_P99:
+            return []
+        return [
+            {
+                "kind": "process",
+                "column": "temp_c",
+                "value": t,
+                "p01": self.T_P01,
+                "p99": self.T_P99,
+            }
+        ]
+
+
+@pytest.fixture
+def range_aware(monkeypatch):
+    monkeypatch.setattr(
+        "module3_optimization.recommend.build_predictor", lambda cfg: _RangeAwareMock()
+    )
+
+
+def test_flag_mode_keeps_boundary_recipe_with_warning(
+    cfg_nodomain, feed_a, range_aware
+):
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe["temp_c"] == 95  # 가짜 모델의 최적은 95 ℃
+    assert len(r.warnings) == 1 and "검증 실험 권장" in r.warnings[0]
+    assert "94.66" in r.warnings[0]
+    # 판정기 없음 → 보통, 학습 범위 밖 → 한 단계 내려 낮음
+    assert r.confidence == "low"
+    card = report.format_card(r)
+    assert "⚠ 온도 95 ℃는 예측 모델 학습 범위" in card
+    d = json.loads(r.to_json())
+    assert d["schema_version"] == "1.1" and d["warnings"] == r.warnings
+
+
+def test_exclude_mode_moves_recipe_inside_range(cfg_nodomain, feed_a, range_aware):
+    cfg_nodomain["model_range"] = {"mode": "exclude"}
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe["temp_c"] <= 94
+    assert r.warnings == [] and r.confidence == "medium"
+
+
+def test_warnings_are_written_to_csv(tmp_path, cfg_nodomain, feed_a, range_aware):
+    path = tmp_path / "recipes.csv"
+    report.write_csv([recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse")], path)
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    assert "검증 실험 권장" in df.loc[0, "warnings"]
+
+
+@pytest.mark.parametrize(
+    "base, in_range, expected",
+    [
+        (dict(similar=6, has_std=True), True, "high"),
+        (dict(similar=6, has_std=True), False, "medium"),
+        (dict(similar=3, has_std=True), False, "low"),
+        (dict(similar=None, has_std=True), False, "low"),
+        (dict(similar=1, has_std=True), False, "low"),
+    ],
+)
+def test_confidence_drops_one_level_outside_model_range(
+    cfg_nodomain, base, in_range, expected
+):
+    from module3_optimization.recommend import grade_confidence
+
+    got = grade_confidence(
+        cfg_nodomain, "ok", base["similar"], base["has_std"], in_model_range=in_range
+    )
+    assert got == expected

@@ -71,6 +71,7 @@ def format_card(recipe: Recipe) -> str:
             f"  {recipe.message}",
         ]
 
+    lines += [f"  ⚠ {w}" for w in recipe.warnings]
     return "\n".join(lines + _dev_notice(recipe))
 
 
@@ -95,6 +96,7 @@ def to_frame(recipes: list[Recipe]) -> pd.DataFrame:
             algorithm=r.meta.get("algorithm"),
             model_version=r.meta.get("model_version"),
             message=r.message,
+            warnings="; ".join(r.warnings),
         )
         rows.append(row)
     return pd.DataFrame(rows)

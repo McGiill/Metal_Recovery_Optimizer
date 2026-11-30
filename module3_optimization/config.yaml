@@ -48,8 +48,19 @@ domain:
   feed_percentile: 99 # 원료 자체 판정 → 밖이면 out_of_domain
   columns: [acid_l, temp_c, time_hr]  # 결정 변수만. 원료는 feed 판정기가 전담
 
+# 예측 모델(Module 2) 학습 범위 — 변수별 1~99 백분위 (RecoveryModel.feature_range_).
+# domain(kNN 거리)과 별개다. Module 2 predict_batch 의 out_of_domain 표시와 같은 기준.
+#   flag    : 공정 조건(황산 · 온도 · 시간)이 범위 밖이어도 추천하되 "검증 실험 권장" 경고 +
+#             신뢰도 한 단계 하향 (기본). 멘토링 2026-11-16: 탐색 상한 95 ℃ 유지.
+#   exclude : 공정 조건이 범위 밖인 후보를 제외 (제약).
+# 원료 성분 · 투입량이 범위 밖이면 mode 와 관계없이 경고 + 신뢰도 하향만 한다 (원료는 고를 수 없는 값).
+# 범위 정보가 없는 예측기(mock_analytic 등)에는 적용되지 않는다.
+model_range:
+  mode: flag
+
 # 신뢰도 등급 (status=ok 일 때). high: σ 있음 + 유사 배치 ≥ high_similar,
 # medium: 유사 배치 ≥ medium_similar 또는 적용 범위 판정기 없음, 나머지 low.
+# 예측 모델 학습 범위 밖 경고가 있으면 한 단계 내린다 (high → medium → low).
 # 목표 여유는 쓰지 않는다 — 비용 최소해는 항상 목표 경계 위에 있다. 실제 σ 분포를 보고 재조정.
 confidence:
   high_similar: 5
