@@ -8,6 +8,7 @@ from module3_optimization import constraints as C
 from module3_optimization.config import config_hash, load_config
 from module3_optimization.predictors import MockAnalyticPredictor, RecoveryModelAdapter
 from module3_optimization.problem import InputError, Problem, Recipe, validate_feed
+from module3_optimization.tests.conftest import unit_config
 
 # ── 제약 ───────────────────────────────────────────────
 
@@ -98,13 +99,26 @@ def test_validate_feed_rejects_missing_and_nan(feed_a):
     assert exc.value.invalid == ["fe_pct"]
 
 
+@pytest.mark.parametrize(
+    "change, bad",
+    [({"cu_pct": -0.1}, ["cu_pct"]), ({"ni_pct": 60.0, "mn_pct": 30.0}, None)],
+    ids=["음수 성분", "성분 합 > 100"],
+)
+def test_validate_feed_rejects_impossible_composition(feed_a, change, bad):
+    """Module 2 가 거절할 입력은 Module 3 입력 단계에서 원인과 함께 거절한다."""
+    with pytest.raises(InputError) as exc:
+        validate_feed({**feed_a, **change})
+    if bad:
+        assert exc.value.invalid == bad
+
+
 def test_validate_feed_keeps_optional_keys(feed_a):
     assert validate_feed(feed_a)["batch_id"] == "TEST-A"
 
 
-def test_config_hash_tracks_changes(cfg):
-    assert config_hash(cfg) == config_hash(load_config())
-    assert config_hash(cfg) != config_hash(
+def test_config_hash_tracks_changes():
+    assert config_hash(load_config()) == config_hash(load_config())
+    assert config_hash(load_config()) != config_hash(
         load_config(overrides={"targets": {"ni_recovery_pct": 96.0}})
     )
 
@@ -205,8 +219,8 @@ def test_target_override_only_replaces_given_key(cfg, feed_a):
 
 def test_ratio_constraint_applies_when_configured(feed_a):
     feed_a["feed_kg"] = 150.0
-    cfg = load_config(
-        overrides={"ratio_constraints": {"acid_per_feed": {"min": 3.0, "max": 8.0}}}
+    cfg = unit_config(
+        {"ratio_constraints": {"acid_per_feed": {"min": 3.0, "max": 8.0}}}
     )
     problem = Problem.from_config(feed_a, cfg)  # feed_kg = 150 → 450 ~ 1200 L
     out = problem.evaluate(

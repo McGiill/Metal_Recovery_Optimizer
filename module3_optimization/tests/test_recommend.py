@@ -4,17 +4,17 @@ import pandas as pd
 import pytest
 
 from module3_optimization import report
-from module3_optimization.config import load_config
 from module3_optimization.domain import build_domains
 from module3_optimization.optimizers import GridSearch
 from module3_optimization.problem import InputError, Problem
 from module3_optimization.recommend import feed_from_row, recommend
+from module3_optimization.tests.conftest import unit_config
 from module3_optimization.tests.test_domain import synthetic_train
 
 
 @pytest.fixture
 def cfg_nodomain():
-    return load_config(overrides={"domain": {"enabled": False}})
+    return unit_config({"domain": {"enabled": False}})
 
 
 @pytest.fixture
@@ -111,7 +111,9 @@ def test_impossible_target_is_infeasible(cfg_nodomain, feed_a):
 
 def test_extreme_feed_is_out_of_domain(cfg, feed_a, domains):
     process, feed_dom = domains
-    feed_a.update(ni_pct=60.0, co_pct=40.0, feed_kg=900.0)
+    # 성분은 물리적으로 가능하지만 투입량이 과거(80~200 kg)와 동떨어진 원료.
+    # (성분 합 > 100% 같은 불가능한 값은 validate_feed 가 InputError 로 먼저 거절한다)
+    feed_a.update(feed_kg=900.0)
     r = recommend(feed_a, cfg=cfg, domain=process, feed_domain=feed_dom)
     assert r.status == "out_of_domain" and r.recipe is None and r.prediction is None
 
@@ -180,7 +182,7 @@ def test_grid_matches_bisection_optimum(cfg_nodomain, feed_a):
 
 def test_card_and_json_for_each_status(cfg, cfg_nodomain, feed_a, feed_c, domains):
     process, feed_dom = domains
-    extreme = {**feed_a, "ni_pct": 60.0, "co_pct": 40.0, "feed_kg": 900.0}
+    extreme = {**feed_a, "feed_kg": 900.0}
     recipes = [
         recommend(feed_a, cfg=cfg_nodomain),
         recommend(feed_c, cfg=cfg_nodomain),
