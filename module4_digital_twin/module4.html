@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>침출 공정 디지털 트윈</title>
 <!--
-  Module 4 — 디지털 트윈 시연 화면 v4 (화면 정리 · 3D 개선)
-  소유자: P5 (이희승) · 명세: MODULE4_V4_SPEC.md (기준: MODULE4_V3_SPEC.md · MODULE4_DEMO_SPEC.md v2.1)
+  Module 4 — 디지털 트윈 시연 화면 v4 + v5 수정 (공정 실행 조건 정리 · 가장 근접한 조건 기능 제거)
+  소유자: P5 (이희승) · 명세: MODULE4_V5_SPEC.md · MODULE4_V4_SPEC.md (기준: MODULE4_V3_SPEC.md · MODULE4_DEMO_SPEC.md v2.1)
   이전 버전: legacy/module4_v3.html (v3) 을 복사해 만든 파일.
   입력: 3D 테스트 시나리오(BP-2025-0074 기반 임의 값, 명세 v3 6장) 또는 "JSON 불러오기"로 받은 Module 3 출력.
   외부 JSON 은 어댑터(ADAPTERS)가 내부 형식으로 바꾼다 — 새 형식은 어댑터 하나만 추가 (명세 v3 2장).
@@ -83,9 +83,7 @@
   .lbl.current { box-shadow: 0 0 0 1px var(--accent); }
   .lbl .sub { color: var(--muted); }
   .lbl.warnlbl { border-color: #fd7e14; box-shadow: 0 0 0 1px #fd7e14; }
-  .lbl.reject { border-color: var(--bad); color: #ffc9c9; font-size: 12px; }
   .lbl .wbadge { color: #ffc078; font-weight: 700; }
-  .lbl .shortlbl { color: #ffc078; font-weight: 700; }
   .lbl .miss { color: var(--muted); }
 
   /* 오른쪽 패널 */
@@ -113,6 +111,7 @@
   .small2 { font-size: 12px; line-height: 1.55; }
   .miss { color: var(--faint); font-style: italic; }
   .badval { color: #ff8787; font-weight: 700; }
+  .rawval { color: #ffc078; font-size: 12px; font-weight: 600; word-break: break-all; }
   .raised { color: #ffc078; }
   .shortv { color: #ffc078; font-variant-numeric: tabular-nums; }
   .hint { font-size: 12px; line-height: 1.5; color: #ffe8cc; }
@@ -180,7 +179,6 @@
   .step { padding: 4px 10px; border-radius: 5px; color: var(--faint); border: 1px solid var(--line); white-space: nowrap; }
   .step.active { color: #10151a; background: var(--accent); border-color: var(--accent); font-weight: 700; }
   .step.done { color: var(--muted); border-color: #3a4652; }
-  .step.blocked { color: #fff; background: var(--bad); border-color: var(--bad); font-weight: 700; }
   .arrow { color: var(--faint); }
   #barWrap { flex: 1; min-width: 160px; }
   #bar { height: 10px; background: #11161b; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
@@ -374,6 +372,15 @@ const OPT = {
 // 2. 데이터 — 입력 어댑터 · 검증 · 경고 · 테스트 시나리오 (명세 v3 2 · 5 · 6장)
 // =====================================================================
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+/** 계산용 숫자: 숫자면 그대로, 숫자 문자열("1100")이면 변환, 그 밖(에러 메시지 등)은 null — 자료형으로 입력을 거부하지 않는다 */
+const toNum = (v) => (isNum(v) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null));
+/** 화면 표시: 숫자로 읽히면 fmt, 아니면 원래 값을 글자 그대로, 없으면 '-' */
+const show = (v, fmt = (x) => x) => {
+  const n = toNum(v);
+  if (n !== null) return fmt(n);
+  if (v === undefined || v === null || v === '') return '-';
+  return `<span class="rawval">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</span>`;
+};
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const clampTo = (v, [a, b]) => Math.min(b, Math.max(a, v));
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
@@ -397,11 +404,12 @@ const STATUS_STYLE = {
   OK:      { cls: 'ok',   icon: '●', banner: '추천 레시피 — 목표 달성 가능', title: '추천 레시피', beacon: 0x40c057, blink: true },
   // 명세 v4 6.1 — 심각도 순 한 상태 한 색: 초록 → 주황(추천 + 경고) → 빨강(불가) → 검정(입력 오류)
   OK_WARN: { cls: 'warn2', icon: '●', banner: '추천 레시피 — 데이터 밖 조건 주의', title: '추천 레시피 — 데이터 밖 조건 주의', beacon: 0xfd7e14, blink: true },
-  CLOSEST: { cls: 'bad',  icon: '▲', banner: '목표 달성 불가 — 가장 근접한 조건으로 시연', title: '목표 달성 불가 — 가장 근접한 조건', beacon: 0xfa5252, blink: true },
-  NONE:    { cls: 'bad',  icon: '■', banner: '추천 불가 — 실행 가능한 조건 없음', title: '추천 불가 — 실행 가능한 조건 없음', beacon: 0xfa5252, blink: false },
+  INFEASIBLE: { cls: 'bad', icon: '■', banner: '목표 달성 불가', title: '목표 달성 불가', beacon: 0xfa5252, blink: false },
   OOD:     { cls: 'bad',  icon: '■', banner: '추천 불가 — 학습 범위 밖 원료', title: '추천 불가 — 학습 범위 밖 원료', beacon: 0xfa5252, blink: true },
   ERR:     { cls: 'err',  icon: '■', banner: '입력 오류 — 공정 정지', title: '입력 오류', beacon: 0x000000, blink: false, off: true },
 };
+// 목표 달성 불가일 때 Module 3 message 대신 보여줄 고정 문구 — 근접 조건 수치를 다루지 않는다 (명세 v5 D5)
+const INFEASIBLE_MESSAGE = '허용 범위 안에서 목표를 만족하는 공정 조건이 없습니다.';
 // 원료 정보(feed)가 없는 입력을 오류로 볼지. Module 3 출력에 feed 가 추가되면(요청 R3) true 로 바꾼다.
 //   false: 정상 결과처럼 실행하되 "원료 정보 없음" 띠를 띄운다 / true: 입력 오류로 공정 정지
 const REQUIRE_FEED = false;
@@ -415,22 +423,34 @@ function normFeed(f) {
 }
 
 // ---- 어댑터: 외부 JSON → 내부 형식(TwinInput). Module 3 키 이름은 여기 밖으로 나가지 않는다 ----
+/** 버전 1.x 판별: 1 · 1.0 · 1.1 · 1.2 … (문자열 · 숫자 모두). 1.x 는 경고 없이 받는다 */
+const isV1 = (v) => v !== undefined && v !== null && /^1(\.\d+)*$/.test(String(v).trim());
 const OPTIONAL_M3 = ['batch_id', 'confidence', 'similar_batches', 'domain_distance', 'message', 'meta'];
 const module3V1 = {
   name: 'module3_v1',
-  detect: (j) => !!j && typeof j === 'object' && j.schema_version === '1.0',
+  detect: (j) => !!j && typeof j === 'object' && isV1(j.schema_version),
   toTwinInput(r) {
     if (!r || typeof r !== 'object') throw new InputError('Module 3 결과(recipe) 객체가 없습니다');
     const missing = OPTIONAL_M3.filter((k) => r[k] === undefined || r[k] === null || r[k] === '');
     missing.push('feed');
+    const has = (v) => v !== undefined && v !== null;
+    const obj = (v) => (v && typeof v === 'object' ? v : {});
+    const n3 = (o) => ({ mean: toNum(obj(o).mean), low: toNum(obj(o).low), high: toNum(obj(o).high) });
+    const R = r.recipe, P = r.prediction, S = r.shortfall;
     return {
       source: 'module3', adapter: 'module3_v1', scenario: null,
       status: r.status,
-      batchId: r.batch_id ?? null, feed: null,
-      target: { ni: r.target?.ni_recovery_pct ?? DEFAULT_TARGET.ni, co: r.target?.co_recovery_pct ?? DEFAULT_TARGET.co },
-      recipe: r.recipe ?? null, prediction: r.prediction ?? null, shortfall: r.shortfall ?? null,
-      confidence: r.confidence ?? null, similarBatches: r.similar_batches ?? null, domainDistance: r.domain_distance ?? null,
-      message: r.message ?? '', evidence: null, warnings: [],
+      batchId: has(r.batch_id) ? String(r.batch_id) : null, feed: null,
+      target: { ni: toNum(r.target?.ni_recovery_pct) ?? DEFAULT_TARGET.ni, co: toNum(r.target?.co_recovery_pct) ?? DEFAULT_TARGET.co },
+      // 계산용(숫자 또는 null) — 원래 값은 *Raw 에 그대로 둔다 (자료형이 달라도 화면에 그대로 보여주기 위해)
+      recipe: has(R) ? { acid_l: toNum(obj(R).acid_l), temp_c: toNum(obj(R).temp_c), time_hr: toNum(obj(R).time_hr), acid_per_feed: toNum(obj(R).acid_per_feed) } : null,
+      prediction: has(P) ? { ni: n3(obj(P).ni), co: n3(obj(P).co) } : null,
+      shortfall: has(S) ? { ni: toNum(obj(S).ni), co: toNum(obj(S).co) } : null,
+      recipeRaw: R ?? null, predictionRaw: P ?? null, shortfallRaw: S ?? null,
+      confidence: has(r.confidence) ? String(r.confidence) : null,
+      similarBatches: toNum(r.similar_batches), similarRaw: r.similar_batches ?? null,
+      domainDistance: toNum(r.domain_distance), domainRaw: r.domain_distance ?? null,
+      message: !has(r.message) ? '' : (typeof r.message === 'string' ? r.message : JSON.stringify(r.message)), evidence: null, warnings: [],
       modelVersion: String(r.meta?.model_version ?? ''), generatedAt: r.meta?.generated_at ?? null,
       missing,
     };
@@ -438,7 +458,7 @@ const module3V1 = {
 };
 const bundleV1 = {
   name: 'bundle_v1',
-  detect: (j) => !!j && typeof j === 'object' && String(j.bundle_version) === '1',
+  detect: (j) => !!j && typeof j === 'object' && isV1(j.bundle_version),
   toTwinInput(j) {
     const inner = module3V1.toTwinInput(j.recipe);
     const feed = normFeed(j.feed);
@@ -459,20 +479,19 @@ function validateTwinInput(inp) {
   const errors = [];
   if (!['ok', 'infeasible', 'out_of_domain'].includes(inp.status)) errors.push(`status 값 오류: ${inp.status}`);
   if (inp.status === 'ok' && (!inp.recipe || !inp.prediction)) errors.push('status=ok 인데 recipe 또는 prediction 이 없습니다');
-  if (inp.status === 'infeasible' && inp.recipe && !inp.prediction) errors.push('가장 근접한 조건(recipe)은 있는데 prediction 이 없습니다');
+  const warn = (text) => inp.warnings.push({ code: 'W-INPUT', level: 'caution', source: 'module4-rule', text });
   if (inp.recipe) {
+    const notNum = Object.keys(BOUNDS).filter((k) => inp.recipe[k] === null);
+    if (notNum.length) warn(`레시피 ${notNum.join(' · ')} 값을 숫자로 읽을 수 없음 — 공정 애니메이션 생략`);
     for (const k of Object.keys(BOUNDS)) {
       const v = inp.recipe[k];
-      if (!isNum(v)) errors.push(`recipe.${k} 가 숫자가 아닙니다`);
-      else if (v < BOUNDS[k][0] || v > BOUNDS[k][1]) {
-        inp.warnings.push({ code: 'W-INPUT', level: 'caution', source: 'module4-rule', text: `${k}=${v} 결정 변수 범위 밖 — 애니메이션 입력만 자름` });
-      }
+      if (v !== null && (v < BOUNDS[k][0] || v > BOUNDS[k][1])) warn(`${k}=${v} 결정 변수 범위 밖 — 애니메이션 입력만 자름`);
     }
   }
   if (inp.prediction) {
-    for (const m of ['ni', 'co']) for (const s of ['mean', 'low', 'high']) {
-      if (!isNum(inp.prediction?.[m]?.[s])) errors.push(`prediction.${m}.${s} 가 숫자가 아닙니다`);
-    }
+    const notNum = [];
+    for (const m of ['ni', 'co']) for (const k of ['mean', 'low', 'high']) if (inp.prediction[m][k] === null) notNum.push(`${m}.${k}`);
+    if (notNum.length) warn(`예측 ${notNum.join(' · ')} 값을 숫자로 읽을 수 없음 — 해당 수치 · 회수량 계산 생략`);
   }
   return errors;
 }
@@ -494,10 +513,15 @@ function applyWarningRules(inp) {
 /** 원본 JSON → 검증된 내부 형식. 실패하면 InputError 를 던진다. */
 function toTwinInput(json, opts = {}) {
   const ad = detectAdapter(json);
-  if (!ad) throw new InputError('알 수 없는 입력 형식 (schema_version "1.0" 또는 bundle_version "1" 이 아님)');
+  if (!ad) throw new InputError('알 수 없는 입력 형식 (schema_version 또는 bundle_version 이 1.x 가 아님)');
   const inp = ad.toTwinInput(json);
   if (opts.source) inp.source = opts.source;
   if (opts.scenario) inp.scenario = opts.scenario;
+  if (inp.status === 'infeasible') {
+    // 가장 근접한 조건 기능은 쓰지 않는다 — Module 3가 보내도 레시피 · 예측 · 부족분 · 신뢰도를 버린다 (명세 v5 D3 · D4)
+    Object.assign(inp, { recipe: null, prediction: null, shortfall: null, recipeRaw: null, predictionRaw: null, shortfallRaw: null,
+      confidence: null, similarBatches: null, similarRaw: null });
+  }
   const errors = validateTwinInput(inp);
   if (REQUIRE_FEED && !inp.feed) errors.push('원료 정보(feed)가 없습니다');
   if (errors.length) throw new InputError(errors.join(' / '));
@@ -508,7 +532,7 @@ function toTwinInput(json, opts = {}) {
 function screenState(inp) {
   if (inp.status === 'ok') return inp.warnings.some((w) => w.code !== 'W-INPUT') ? 'OK_WARN' : 'OK';
   if (inp.status === 'out_of_domain') return 'OOD';
-  return inp.recipe ? 'CLOSEST' : 'NONE';
+  return 'INFEASIBLE';
 }
 
 /** 화면이 읽는 유일한 객체 (명세 v3 2.1) */
@@ -517,7 +541,7 @@ function toViewModel(inp) {
   const f = inp.feed;
   const impurityTotal = f && [f.cu_pct, f.fe_pct, f.al_pct].every(isNum) ? f.cu_pct + f.fe_pct + f.al_pct : null;
   let recoveredKg = null;
-  if (f && inp.prediction && [f.feed_kg, f.ni_pct, f.co_pct].every(isNum)) {
+  if (f && inp.prediction && [f.feed_kg, f.ni_pct, f.co_pct, inp.prediction.ni.mean, inp.prediction.co.mean].every(isNum)) {
     const ni = f.feed_kg * f.ni_pct / 100 * inp.prediction.ni.mean / 100;
     const co = f.feed_kg * f.co_pct / 100 * inp.prediction.co.mean / 100;
     recoveredKg = { ni, co, niSulfate: ni * MOLAR.NiSO4_6H2O / MOLAR.Ni, coSulfate: co * MOLAR.CoSO4_7H2O / MOLAR.Co };
@@ -537,7 +561,7 @@ function toViewModel(inp) {
 /** 명세 v2.1 8.2 매핑 식. override 는 ?debug=1 슬라이더용. 레시피가 없으면 null */
 function mapRecipe(vm, override = null) {
   const src = override || vm.recipe;
-  if (!src) return null;
+  if (!src || ![src.acid_l, src.temp_c, src.time_hr].every(isNum)) return null;
   const acid = clampTo(src.acid_l, BOUNDS.acid_l);
   const temp = clampTo(src.temp_c, BOUNDS.temp_c);
   const time = clampTo(src.time_hr, BOUNDS.time_hr);
@@ -613,15 +637,12 @@ const TEST_SCENARIOS = [
   },
   {
     id: '3', group: 'demo', name: '목표 달성 불가',
-    purpose: '운전 가능한 조건은 있지만 목표에 못 미칠 때 가장 근접한 조건과 부족분 표시',
-    basis: ['원료: BP-2025-0074 원본', 'Co 목표 90 → 95% 상향 (A급 실측 최대 Co 93.59%)', '가장 근접한 조건 = 모든 변수 상한 (부족분 합 최소)', BASIS_PRED, '부족분 Co = 95 − (94.9 − 2.53) = 2.63 %p'],
+    purpose: '목표를 만족하는 공정 조건이 없어 추천하지 않는 경우 (레시피 · 예측 · 부족분 없음)',
+    basis: ['원료: BP-2025-0074 원본', 'Co 목표 90 → 95% 상향 (A급 실측 최대 Co 93.59%)'],
     payload: { bundle_version: '1', source: 'test', feed: FEED_0074, evidence: null, recipe: m3({
       status: 'infeasible',
       target: { ni_recovery_pct: 95.0, co_recovery_pct: 95.0 },
-      recipe: { acid_l: 1500, temp_c: 95, time_hr: 8, acid_per_feed: 15.71 },
-      prediction: { ni: { mean: 99.6, low: 96.56, high: 100.0 }, co: { mean: 94.9, low: 91.64, high: 98.16 } },
-      shortfall: { ni: 0.0, co: 2.63 }, confidence: 'low', similar_batches: 0,
-      message: '허용 범위 안에서는 목표 달성이 어렵습니다. 가장 근접한 조건의 예상 회수율은 Ni 99.6% / Co 94.9% 입니다 (부족분 Ni 0.0%p, Co 2.6%p, 확률 제약 기준).',
+      message: '허용 범위 안에서는 목표 달성이 어렵습니다.',
     }) },
   },
   {
@@ -634,12 +655,16 @@ const TEST_SCENARIOS = [
     }) },
   },
   {
-    id: 'E1', group: 'error', name: '레시피 없음',
-    purpose: '운전 가능한 조건이 하나도 없어 레시피가 null 인 출력에도 멈추지 않는지 확인',
-    basis: ['원료: BP-2025-0074에서 투입량만 95.5 → 20 kg (소량 시험 배치 가정)', '최소 황산 400 L ÷ 20 kg = 20 L/kg > 비율 상한 16.16', '실제 Module 3에서는 원료 판정에서 먼저 범위 밖으로 걸릴 가능성이 높음'],
-    payload: { bundle_version: '1', source: 'test', feed: { ...FEED_0074, feed_kg: 20 }, evidence: null, recipe: m3({
+    id: 'E1', group: 'error', name: '구버전 출력 (근접 조건 포함)',
+    purpose: '목표 달성 불가에 가장 근접한 조건 · 부족분이 들어 있어도 무시하고 시나리오 3과 같은 화면이 나오는지 확인',
+    basis: ['현재 Module 3 출력 형식 (select_closest) — v4 시나리오 3 값 그대로'],
+    payload: { bundle_version: '1', source: 'test', feed: FEED_0074, evidence: null, recipe: m3({
       status: 'infeasible',
-      message: '박스 · 비율 · 적용 범위 제약을 모두 만족하는 공정 조건이 없습니다.',
+      target: { ni_recovery_pct: 95.0, co_recovery_pct: 95.0 },
+      recipe: { acid_l: 1500, temp_c: 95, time_hr: 8, acid_per_feed: 15.71 },
+      prediction: { ni: { mean: 99.6, low: 96.56, high: 100.0 }, co: { mean: 94.9, low: 91.64, high: 98.16 } },
+      shortfall: { ni: 0.0, co: 2.63 }, confidence: 'low', similar_batches: 0,
+      message: '허용 범위 안에서는 목표 달성이 어렵습니다. 가장 근접한 조건의 예상 회수율은 Ni 99.6% / Co 94.9% 입니다 (부족분 Ni 0.0%p, Co 2.6%p, 확률 제약 기준).',
     }) },
   },
   {
@@ -1853,10 +1878,9 @@ function makePool(scene, n, geo, mat) {
 }
 
 // =====================================================================
-// 9. 공정 사이클 (명세 v2.1 8.1 · v3 4.1)
-//    모드 FULL: 투입 → 가열 → 침출 → 배출 반복 (추천 · 목표 달성 불가)
-//         IDLE: 대기 (추천 불가 — 실행 가능한 조건 없음)
-//     REJECTED: 투입 후 컨베이어 끝에서 보류(HOLD) (추천 불가 — 범위 밖 원료)
+// 9. 공정 사이클 (명세 v2.1 8.1 · v5 2장)
+//    모드 FULL: 투입 → 가열 → 침출 → 배출 반복 — 경고 없는 추천일 때만
+//         IDLE: 대기 — 추천 + 데이터 밖 조건 · 목표 달성 불가 · 범위 밖 원료 · 입력 오류
 // =====================================================================
 const NEXT = { FEEDING: 'HEATING', HEATING: 'LEACHING', LEACHING: 'DISCHARGE', DISCHARGE: 'FEEDING' };
 class ProcessCycle {
@@ -1865,7 +1889,7 @@ class ProcessCycle {
   setSpeed(k) { this.speed = k; }
   durations() {
     const p = this.params || {};
-    return { FEEDING: FEED_SEC, HEATING: p.heatSec || 1, LEACHING: p.leachSec || 1, DISCHARGE: DISCHARGE_SEC, IDLE: Infinity, HOLD: Infinity };
+    return { FEEDING: FEED_SEC, HEATING: p.heatSec || 1, LEACHING: p.leachSec || 1, DISCHARGE: DISCHARGE_SEC, IDLE: Infinity };
   }
   enter(s) { this.state = s; this.t = 0; this.onEnter?.(s, this); }
   get progress() { const d = this.durations()[this.state]; return Number.isFinite(d) ? Math.min(1, this.t / d) : 0; }
@@ -1884,7 +1908,6 @@ class ProcessCycle {
     this.t += d;
     const dur = this.durations()[this.state];
     if (Number.isFinite(dur) && this.t >= dur) {
-      if (this.state === 'FEEDING' && this.mode === 'REJECTED') { this.enter('HOLD'); return d; }
       if (this.state === 'DISCHARGE') this.cycles++;
       this.enter(NEXT[this.state]);
     }
@@ -1930,7 +1953,17 @@ function plantState(cy) {
 // 10. UI (명세 v3 4 · 5.3 · 7장, v4 5 · 6 · 7장)
 //     결과 카드는 실제 Module 3 출력 항목(+ 원료)만으로 그린다 — 테스트 · 실제 입력이 같은 UI (v4 5.2)
 // =====================================================================
-const STATE_KO = { IDLE: '대기', FEEDING: '투입', HEATING: '가열', LEACHING: '침출', DISCHARGE: '배출·회수', HOLD: '투입 보류' };
+const STATE_KO = { IDLE: '대기', FEEDING: '투입', HEATING: '가열', LEACHING: '침출', DISCHARGE: '배출·회수' };
+/** 공정이 멈춘 이유 — 반응조 라벨 · 진행 막대 · 설비 정보에서 같이 쓴다 (명세 v5 4.1 · 4.2) */
+function idleReason(vm) {
+  switch (vm?.state) {
+    case 'OK_WARN': return { label: '데이터 밖 조건', bar: '대기 — 데이터 밖 조건이라 공정을 시연하지 않음' };
+    case 'INFEASIBLE': return { label: '목표 달성 불가', bar: '대기 — 목표를 만족하는 공정 조건 없음' };
+    case 'OOD': return { label: '범위 밖 원료', bar: '대기 — 학습 범위 밖 원료' };
+    case 'ERR': return { label: '입력 오류', bar: '<b>정지</b> — 입력 오류', stop: true };
+    default: return vm?.recipe ? { label: '레시피 값 확인 필요', bar: '대기 — 레시피 값을 숫자로 읽을 수 없음' } : { label: '레시피 없음', bar: '대기 — 레시피 없음' };
+  }
+}
 const CONF_KO = { high: '높음', medium: '보통', low: '낮음' };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -1996,43 +2029,48 @@ function renderCard(vm) {
 
   // 레시피 · 예측
   if (r) {
-    const apf = isNum(r.acid_per_feed) ? `${f2(r.acid_per_feed)} L/kg` : '';
-    parts.push(sec(s === 'CLOSEST' ? '가장 근접한 조건' : '레시피', `<div class="big3">
-      <div><small>황산</small><b>${r.acid_l}</b> L<em>${apf}</em></div>
-      <div><small>온도</small><b>${r.temp_c}</b> ℃</div>
-      <div><small>시간</small><b>${r.time_hr}</b> hr</div></div>`));
+    const rr = vm.recipeRaw;
+    const title = '레시피';
+    if (rr && typeof rr === 'object') {
+      const apf = isNum(r.acid_per_feed) ? `${f2(r.acid_per_feed)} L/kg` : (rr.acid_per_feed != null ? show(rr.acid_per_feed) : '');
+      parts.push(sec(title, `<div class="big3">
+        <div><small>황산</small><b>${show(rr.acid_l)}</b> L<em>${apf}</em></div>
+        <div><small>온도</small><b>${show(rr.temp_c)}</b> ℃</div>
+        <div><small>시간</small><b>${show(rr.time_hr)}</b> hr</div></div>`));
+    } else parts.push(sec(title, `<div>${show(rr)}</div>`));   // 레시피 자리에 객체가 아닌 값(메시지 등)
+    if (s === 'OK_WARN') parts.push('<div class="small" style="margin:-2px 0 6px">데이터 밖 조건이라 3D 공정을 시연하지 않습니다.</div>');
   }
   if (p) {
-    parts.push(sec('예상 회수율', `
-      <div class="rec"><div class="top"><span>Ni</span><b>${f1(p.ni.mean)}%</b></div><div class="ci">90% 구간 ${f1(p.ni.low)} ~ ${f1(p.ni.high)}</div>${intervalBar(p.ni, vm.target.ni)}</div>
-      <div class="rec"><div class="top"><span>Co</span><b>${f1(p.co.mean)}%</b></div><div class="ci">90% 구간 ${f1(p.co.low)} ~ ${f1(p.co.high)}</div>${intervalBar(p.co, vm.target.co)}</div>`));
-  }
-  if (s === 'CLOSEST' && vm.shortfall) {
-    const sf = (v) => (isNum(v) && v > 0 ? `<b class="shortv">−${f2(v)} %p</b>` : '<b>0.00 %p (충족)</b>');
-    parts.push(sec('부족분', `<div class="row"><span>Ni</span>${sf(vm.shortfall.ni)}</div><div class="row"><span>Co</span>${sf(vm.shortfall.co)}</div>`));
+    const pr = vm.predictionRaw && typeof vm.predictionRaw === 'object' ? vm.predictionRaw : null;
+    const metal = (key, label) => {
+      const n = p[key], raw = pr?.[key] && typeof pr[key] === 'object' ? pr[key] : {};
+      const all = [n.mean, n.low, n.high].every(isNum);
+      return `<div class="rec"><div class="top"><span>${label}</span><b>${show(raw.mean ?? n.mean, (x) => f1(x) + '%')}</b></div>
+        <div class="ci">90% 구간 ${show(raw.low ?? n.low, f1)} ~ ${show(raw.high ?? n.high, f1)}</div>${all ? intervalBar(n, vm.target[key]) : ''}</div>`;
+    };
+    parts.push(sec('예상 회수율', pr ? metal('ni', 'Ni') + metal('co', 'Co') : `<div>${show(vm.predictionRaw)}</div>`));
   }
   if (p) {
     parts.push(sec('예상 회수량', k
       ? `<div class="row"><span>Ni</span><b class="mono">${f1(k.ni)} kg</b></div><div class="row"><span>Co</span><b class="mono">${f1(k.co)} kg</b></div>
          <div class="small">황산염 환산 NiSO₄·6H₂O ${f1(k.niSulfate)} kg · CoSO₄·7H₂O ${f1(k.coSulfate)} kg</div>`
-      : '<span class="miss">원료 정보 없음 — 계산 불가</span>'));
+      : `<span class="miss">${f ? '예측값을 숫자로 읽을 수 없음' : '원료 정보 없음'} — 계산 불가</span>`));
   }
   if (vm.isOk) {
     const conf = vm.confidence ? CONF_KO[vm.confidence] ?? vm.confidence : '-';
-    const sim = vm.similarBatches != null ? ` — 유사 과거 배치 ${vm.similarBatches}건` : '';
+    const sim = vm.similarRaw != null ? ` — 유사 과거 배치 ${show(vm.similarRaw)}건` : '';
     parts.push(`<div class="sec"><div class="row"><span>신뢰도</span><b>${conf}${sim}</b></div></div>`);
-  }
-  if (s === 'CLOSEST' && vm.similarBatches != null) {
-    parts.push(`<div class="sec"><div class="row"><span>유사 과거 배치</span><b>${vm.similarBatches}건</b></div></div>`);
   }
   if (vm.dataWarnings.length) {
     parts.push(sec('⚠ 데이터 밖 조건', `<ul class="warnlist">${vm.dataWarnings.map((w) => `<li>${esc(w.text)}</li>`).join('')}</ul>`));
   }
   if (s === 'OOD') {
-    parts.push(`<div class="sec"><div class="row"><span>적용 범위 거리</span><b>${vm.domainDistance != null ? f2(vm.domainDistance) : '-'}</b></div></div>`);
+    parts.push(`<div class="sec"><div class="row"><span>적용 범위 거리</span><b>${show(vm.domainRaw, f2)}</b></div></div>`);
   }
   const notes = [];
-  if (vm.message) notes.push(esc(vm.message));
+  // 목표 달성 불가는 근접 조건 수치가 든 Module 3 message 대신 고정 문구 (명세 v5 D5)
+  const msg = s === 'INFEASIBLE' ? INFEASIBLE_MESSAGE : vm.message;
+  if (msg) notes.push(esc(msg));
   if (vm.inputWarnings.length) notes.push('입력 경고: ' + vm.inputWarnings.map((w) => esc(w.text)).join(', '));
   if (notes.length) parts.push(`<div class="note">${notes.join('<br>')}</div>`);
   card.innerHTML = parts.join('');
@@ -2043,19 +2081,13 @@ function renderProgress(cy, st, vm = null) {
   const idx = order.indexOf(cy.state);
   order.forEach((s, i) => {
     let cls = 'step';
-    if (cy.state === 'HOLD' && s === 'FEEDING') cls += ' blocked';
-    else if (i === idx) cls += ' active';
+    if (i === idx) cls += ' active';
     else if (idx >= 0 && i < idx) cls += ' done';
     document.getElementById('step-' + s).className = cls;
   });
   const p = cy.params;
   const txt = document.getElementById('progText'), fill = document.getElementById('barFill');
-  if (cy.mode === 'IDLE') { fill.style.width = '0%'; txt.innerHTML = vm?.state === 'ERR' ? '<b>정지</b> — 입력 오류' : '대기 — 레시피 없음 (추천 불가)'; return; }
-  if (cy.mode === 'REJECTED') {
-    fill.style.width = '0%';
-    txt.innerHTML = cy.state === 'HOLD' ? '<b>투입 보류</b> — 학습 범위 밖 원료' : '투입 중';
-    return;
-  }
+  if (cy.mode !== 'FULL') { fill.style.width = '0%'; txt.innerHTML = idleReason(vm).bar; return; }
   const hr = cy.processHr, time = p?.time || 0;
   fill.style.width = (time > 0 ? clamp01(hr / time) * 100 : 0) + '%';
   txt.innerHTML = `${STATE_KO[cy.state]} · 공정 시간 <b>${hr.toFixed(1)} / ${time.toFixed(1)} hr</b> · 온도 <b>${st.temp.toFixed(1)} ℃</b> (목표 ${p.temp} ℃) · 교반 ${st.rps.toFixed(2)} rps${cy.speed !== 1 ? ` · ${cy.speed}배속` : ''}${cy.paused ? ' · 일시정지' : ''}`;
@@ -2076,15 +2108,15 @@ function equipInfo(id, vm, cy, st) {
   const reactorLive = running
     ? `온도 ${st.temp.toFixed(1)} / 목표 ${p.temp} ℃<br>공정 시간 ${cy.processHr.toFixed(1)} / ${p.time.toFixed(1)} hr<br>교반 ${st.rps.toFixed(2)} rps · 액위 ${(st.liquidH / REACTOR.H * 100).toFixed(0)}%`
       + (vm.dataWarnings.length ? `<br>⚠ 데이터 밖 조건 ${vm.dataWarnings.length}건` : '')
-    : (cy.mode === 'REJECTED' ? '대기 — 범위 밖 원료라 투입하지 않음' : vm.state === 'ERR' ? '정지 — 입력 오류' : '대기 — 실행 가능한 레시피 없음');
+    : `${idleReason(vm).stop ? '정지' : '대기'} — ${idleReason(vm).label}`;
   const T = {
     reactor: { name: '침출 반응조', tag: 'linked', role: '황산 + 과산화수소(환원제)로 블랙파우더의 Ni · Co를 녹인다. 스팀 재킷으로 가열하고 피치드 블레이드 터빈으로 교반한다.', live: reactorLive },
     acidTank: { name: '황산 저장 탱크', tag: 'linked', role: '침출제인 황산(H₂SO₄)을 저장하고 반응조에 정량 공급한다. 방류벽으로 누출에 대비한다.',
-      live: vm.recipe ? `레시피 투입량 ${vm.recipe.acid_l} L${isNum(vm.recipe.acid_per_feed) ? ` (원료 1 kg당 ${f2(vm.recipe.acid_per_feed)} L)` : ''}` : '레시피 없음 — 공급하지 않음' },
+      live: vm.recipe ? `레시피 투입량 ${show(vm.recipeRaw?.acid_l ?? vm.recipe.acid_l)} L${isNum(vm.recipe.acid_per_feed) ? ` (원료 1 kg당 ${f2(vm.recipe.acid_per_feed)} L)` : ''}` : '레시피 없음 — 공급하지 않음' },
     peroxideTank: { name: '과산화수소 탱크', tag: 'ref', role: '환원제(H₂O₂). Co³⁺ · Ni³⁺를 녹기 쉬운 2가로 환원해 침출을 돕는다.', live: '' },
     scrubber: { name: '가스 세정탑 (스크러버)', tag: 'ref', role: '반응조 배기가스를 세정해 배출한다. 온도가 높을수록 배기 수증기가 늘어난다.', live: `배기 수증기 ${(st.nTnow * 100).toFixed(0)}%` },
     hopper: { name: '투입 호퍼', tag: 'ref', role: '톤백의 블랙파우더를 받아 컨베이어로 보낸다.', live: '' },
-    conveyor: { name: '경사 벨트 컨베이어', tag: 'ref', role: '호퍼의 원료를 반응조 상부 투입구까지 올린다.', live: cy.state === 'HOLD' ? '컨베이어 끝에서 투입 보류 중' : '' },
+    conveyor: { name: '경사 벨트 컨베이어', tag: 'ref', role: '호퍼의 원료를 반응조 상부 투입구까지 올린다.', live: '' },
     crane: { name: '천장 크레인', tag: 'ref', role: '등급별 톤백을 집어 투입 호퍼 위로 옮긴다.', live: vm.grade ? `현재 배치: ${vm.grade}급 톤백` : '' },
     slurryPump: { name: '슬러리 펌프', tag: 'ref', role: '침출이 끝난 슬러리를 필터프레스로 보낸다.', live: '' },
     filterPress: { name: '필터프레스', tag: 'ref', role: '침출액(여액)과 녹지 않은 잔사(케이크)를 분리한다. 판이 열리면 케이크가 아래 통으로 떨어진다.', live: '' },
@@ -2093,7 +2125,7 @@ function equipInfo(id, vm, cy, st) {
     crystallizer: { name: '결정화조', tag: 'ref', role: '분리된 용액을 농축 · 냉각해 황산니켈 · 황산코발트 결정을 석출한다.', live: '' },
     products: { name: '회수 제품', tag: 'linked', role: '황산니켈(NiSO₄·6H₂O, 청록) · 황산코발트(CoSO₄·7H₂O, 적색). 양극재 전구체 원료로 쓰인다.',
       live: vm.recoveredKg ? `예상 회수량 Ni ${f1(vm.recoveredKg.ni)} kg · Co ${f1(vm.recoveredKg.co)} kg<br>황산염 환산 ${f1(vm.recoveredKg.niSulfate)} kg · ${f1(vm.recoveredKg.coSulfate)} kg`
-        + (vm.state === 'CLOSEST' ? '<br>목표 미달' : '')
+        + (cy.mode !== 'FULL' ? '<br>공정 대기 — 결정 더미 없음' : '')
         : (vm.prediction ? '원료 정보 없음 — 회수량 계산 불가' : '레시피 없음 — 회수 없음') },
     batteryPallet: { name: '폐배터리 팩', tag: 'ref', role: '블랙파우더의 출처. 방전 · 파쇄 · 선별 전처리를 거쳐 분말이 된다.', live: '' },
     controlPanel: { name: '제어반', tag: 'ref', role: '공정 상태를 표시하는 운전 화면.', live: '' },
@@ -2138,17 +2170,14 @@ function main() {
   const cakes = makePool(scene, 28, boxGeo(0.2, 0.05, 0.2), M.cake);
   const steam = new ParticleSystem(scene, { origin: tanks.stackTop, max: 160, size: 0.6, rise: 0.7, life: 3.2 });
   const steamLid = new ParticleSystem(scene, { origin: new THREE.Vector3(1.0, 4.68, -0.15), max: 60, size: 0.35, rise: 0.45, life: 1.8, spread: 0.3, drift: new THREE.Vector3(0.08, 0, 0.05) });
-  const rejectLabel = makeLabel('■ <b>투입 보류</b> — 학습 범위 밖 원료', 'reject key');
-  rejectLabel.position.copy(CONVEYOR.end).add(new THREE.Vector3(-0.6, 0.9, 0)); rejectLabel.visible = false; scene.add(rejectLabel);
-  const BASE_NI = new THREE.Color(COLORS.niSulfate), BASE_CO = new THREE.Color(COLORS.coSulfate), GRAY = new THREE.Color(0x8a8f94);
 
   // 입력 상태
   let vm = null, params = null, heaps = { ni: null, co: null }, carried = null, staged = NEUTRAL_STAGE.clone();
-  let chunkSpawned = 0, rejectQueue = 0, cakeSpawnedFor = new Set();
+  let chunkSpawned = 0, cakeSpawnedFor = new Set();
   let currentScenarioId = null;
 
   const cycle = new ProcessCycle((s) => {
-    if (s === 'FEEDING') { chunkSpawned = 0; rejectQueue = 0; }
+    if (s === 'FEEDING') chunkSpawned = 0;
     // 결정 더미 · 케이크는 다음 배출이 시작될 때 비운다 (한 사이클 내내 결과가 보이게)
     if (s === 'DISCHARGE') {
       for (const h of [heaps.ni, heaps.co]) if (h) h.im.count = 0;
@@ -2169,18 +2198,13 @@ function main() {
     for (const o of heapGroup.children) if (o.isInstancedMesh) o.geometry.dispose();
     heapGroup.clear();
     heaps = { ni: null, co: null };
-    const closest = vm.state === 'CLOSEST';
-    const tag = closest ? '<br><span class="shortlbl">목표 미달</span>' : '';
     if (params.niHeapH > 0) {
-      heaps.ni = makeHeap(heapGroup, 9.6, 6.3, params.niHeapH, M.niCrystal, `<b>NiSO₄·6H₂O</b> · Ni ${f1(vm.recoveredKg.ni)} kg${tag}`, -0.45);
-      heaps.co = makeHeap(heapGroup, 11.4, 6.3, params.coHeapH, M.coCrystal, `<b>CoSO₄·7H₂O</b> · Co ${f1(vm.recoveredKg.co)} kg${closest && vm.shortfall?.co ? ` (−${f2(vm.shortfall.co)} %p)` : ''}${tag}`, 0.55);
+      heaps.ni = makeHeap(heapGroup, 9.6, 6.3, params.niHeapH, M.niCrystal, `<b>NiSO₄·6H₂O</b> · Ni ${f1(vm.recoveredKg.ni)} kg`, -0.45);
+      heaps.co = makeHeap(heapGroup, 11.4, 6.3, params.coHeapH, M.coCrystal, `<b>CoSO₄·7H₂O</b> · Co ${f1(vm.recoveredKg.co)} kg`, 0.55);
     } else if (vm.prediction) {
-      const l = makeLabel('<b>회수 제품</b> · 계산 불가', 'live', 'state');
+      const l = makeLabel(`<b>회수 제품</b> · ${vm.recoveredKg ? '대기' : '계산 불가'}`, 'live', 'state');   // 회수량은 있지만 공정이 대기 중이면 '대기'
       l.position.set(10.5, 1.2, 6.3); heapGroup.add(l);
     }
-    // 목표 미달이면 결정 색을 회색 쪽으로 50% (명세 v3 4.1)
-    M.niCrystal.color.copy(BASE_NI).lerp(GRAY, closest ? 0.5 : 0);
-    M.coCrystal.color.copy(BASE_CO).lerp(GRAY, closest ? 0.5 : 0);
   }
 
   /** 입력에 따라 바뀌는 값 라벨 (명세 v4 3.1) */
@@ -2190,17 +2214,19 @@ function main() {
   }
 
   function resetPools() {
-    for (const c of chunks) { c.active = false; c.m.visible = false; c.stopAt = null; }
+    for (const c of chunks) { c.active = false; c.m.visible = false; }
     for (const c of cakes) { c.active = false; c.m.visible = false; }
     for (const b of reactor.bubbleState) b.alive = false;
-    chunkSpawned = 0; rejectQueue = 0; cakeSpawnedFor = new Set();
+    chunkSpawned = 0; cakeSpawnedFor = new Set();
   }
 
   /** 검증된 내부 형식을 화면 전체에 적용 */
   function applyInput(input) {
     vm = toViewModel(input);
-    params = mapRecipe(vm) ?? idleParams(vm);
-    const mode = vm.state === 'NONE' ? 'IDLE' : vm.state === 'OOD' ? 'REJECTED' : 'FULL';
+    // 공정은 경고 없는 추천이고 레시피가 숫자로 읽힐 때만 돈다 — 그 밖은 전부 대기 (명세 v5 2장)
+    const mapped = vm.state === 'OK' ? mapRecipe(vm) : null;
+    const mode = mapped ? 'FULL' : 'IDLE';
+    params = mapped ?? idleParams(vm);
     for (const G of ['A', 'B', 'C']) raw.labels[G].userData.el.classList.toggle('current', G === vm.grade);
     setCarried(vm.grade);
     staged = vm.grade ? slotPosition(vm.grade, PILE_COUNT[vm.grade]) : NEUTRAL_STAGE.clone();
@@ -2411,7 +2437,7 @@ function main() {
   function refreshDebugPanel() {
     if (!OPT.debug) return;
     const dp = document.getElementById('debugPanel'); dp.hidden = false;
-    if (!vm.recipe) {
+    if (!mapRecipe(vm)) {
       dp.innerHTML = '<h4>개발용 — 애니메이션 확인</h4><p>현재 입력에 레시피가 없어 슬라이더를 쓸 수 없습니다.</p><div id="perfInfo" class="small"></div>';
       return;
     }
@@ -2496,7 +2522,6 @@ function main() {
     const st = plantState(cycle);
     const sdt = cycle.paused ? 0 : dt * cycle.speed;   // 시뮬레이션 시간
     clockT += sdt;
-    const rejected = cycle.mode === 'REJECTED';
 
     // 크레인 · 톤백
     if (cycle.state === 'FEEDING') {
@@ -2510,7 +2535,6 @@ function main() {
         const ch = chunks.find((q) => !q.active);
         if (!ch) break;
         ch.active = true; ch.s = 0; ch.phase = 0; ch.m.visible = true; chunkSpawned++;
-        ch.stopAt = rejected ? conv.len - 0.15 - (rejectQueue++) * 0.26 : null;   // 범위 밖 원료: 컨베이어 끝에서 줄 서서 멈춤
       }
     } else {
       setCrane(crane, HOPPER_POS.x, HOPPER_POS.z, CRANE.hookUp);
@@ -2520,22 +2544,18 @@ function main() {
     for (const ch of chunks) {
       if (!ch.active) continue;
       if (ch.phase === 0) {
-        const limit = ch.stopAt ?? conv.len;
-        const moving = ch.s < limit;
-        ch.s = Math.min(ch.s + CONVEYOR.speed * sdt, limit);
+        ch.s = Math.min(ch.s + CONVEYOR.speed * sdt, conv.len);
         const p = CONVEYOR.start.clone().addScaledVector(conv.dir, ch.s).addScaledVector(conv.normal, 0.13);
-        ch.m.position.copy(p); if (moving) ch.m.rotation.x += sdt * 2;
-        if (ch.stopAt == null && ch.s >= conv.len) { ch.phase = 1; ch.s = 0; }
+        ch.m.position.copy(p); ch.m.rotation.x += sdt * 2;
+        if (ch.s >= conv.len) { ch.phase = 1; ch.s = 0; }
       } else {
         ch.s += sdt / 0.35;
         ch.m.position.lerpVectors(CONVEYOR.end, INLET, Math.min(1, ch.s));
         if (ch.s >= 1) { ch.active = false; ch.m.visible = false; }
       }
     }
-    rejectLabel.visible = cycle.state === 'HOLD';
-
-    // 컨베이어 (보류 중에는 정지)
-    const beltOn = cycle.state !== 'HOLD';
+    // 컨베이어 — 공정이 돌 때만 움직인다 (명세 v5 2장)
+    const beltOn = cycle.mode === 'FULL';
     if (beltOn) {
       conv.beltTex.offset.x -= CONVEYOR.speed * sdt / 0.5;
       for (const r of conv.rollers) r.rotation.y -= sdt * CONVEYOR.speed / 0.06;
@@ -2709,7 +2729,8 @@ function main() {
         reactor.label.userData.el.innerHTML = `${wb}<b>침출 반응조</b> · ${STATE_KO[cycle.state]}<br>${st.temp.toFixed(1)} ℃ · ${cycle.processHr.toFixed(1)} / ${p.time.toFixed(1)} hr`;
         reactor.gaugeLbl.userData.el.innerHTML = `<b>${st.temp.toFixed(1)} ℃</b> <span class="sub">/ ${p.temp}</span>`;
       } else {
-        reactor.label.userData.el.innerHTML = `<b>침출 반응조</b> · ${vm.state === 'ERR' ? '정지' : '대기'}<br>${cycle.mode === 'REJECTED' ? '범위 밖 원료 — 투입 보류' : vm.state === 'ERR' ? '입력 오류' : '실행 가능한 레시피 없음'}`;
+        const why = idleReason(vm);
+        reactor.label.userData.el.innerHTML = `${wb}<b>침출 반응조</b> · ${why.stop ? '정지' : '대기'}<br>${why.label}`;
         reactor.gaugeLbl.userData.el.innerHTML = `<b>${st.temp.toFixed(1)} ℃</b> <span class="sub">· 대기</span>`;
       }
       renderProgress(cycle, st, vm);
