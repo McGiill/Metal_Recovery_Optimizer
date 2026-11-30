@@ -14,8 +14,13 @@ OUTPUT_DIR = ROOT / "data/processed/p3_prediction"
 FIGURE_DIR = ROOT / "docs/figures"
 MODEL_PATH = ROOT / "artifacts/recovery_model.joblib"
 
-MODEL_VERSION = "p3-v0.1"
+MODEL_VERSION = "p3-v0.2"
 RANDOM_STATE = 42
+DEFAULT_EA_OVER_R_K = 3000.0
+# 3000 K는 공정 온도가 아니라 Arrhenius 식의 Ea/R 가정값이다.
+# 실제 활성화에너지가 제공되지 않았으므로 개발 구간의 시간순 CV에서 민감도를 확인한다.
+EA_OVER_R_CANDIDATES_K = (1500.0, 2250.0, 3000.0, 4500.0, 6000.0)
+INTERVAL_LEVELS = (0.80, 0.90, 0.95)
 
 COMPOSITION = ["ni_pct", "co_pct", "li_pct", "mn_pct", "cu_pct", "fe_pct", "al_pct"]
 PROCESS = ["feed_kg", "acid_l", "temp_c", "time_hr"]
@@ -30,6 +35,8 @@ FEATURE_SETS = {
     "F2": ["acid_time_interaction", "acid_per_feed"],
     "F3": ["acid_time_interaction", "acid_temp_interaction"],
     "F4": ["arrhenius"],  # P2 판정: 선형 모델에서만 개선
+    # 요구사항 후속 실험: 공정 상호작용과 온도 비선형 변환을 함께 사용한다.
+    "F5": ["acid_time_interaction", "acid_temp_interaction", "arrhenius"],
 }
 
 # P2 노트북이 선택에 쓰지 않은 후기 구간 시작일. 이 날짜 이후 배치를 시험 구간으로 둔다.
