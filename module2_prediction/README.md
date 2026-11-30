@@ -78,7 +78,7 @@ arrhenius = exp(-(Ea/R) / (temp_c + 273.15))
 
 ## 보정된 예측구간
 
-`predict_std()`는 하위 호환을 위한 고정 RMSE 척도이며 신뢰구간이 아니다. `predict_interval(level, joint)`가 시간순 OOF 절대잔차로 보정한 80%, 90%, 95% conformal 구간을 제공한다.
+`predict_std()`는 Module 3의 보수적 판정(μ − zσ ≥ 목표)에 쓰는 조건별 σ다. 개발 OOF RMSE(Ni 2.02, Co 2.31)와 ridge·rf·hgb 예측 편차를 제곱합으로 합치며, 학습 데이터에서 먼 조건일수록 커진다(`fit_uncertainty`). 보정된 신뢰구간은 아니다. 포함률을 보정한 구간은 `predict_interval(level, joint)`가 시간순 OOF 절대잔차로 보정한 80%, 90%, 95% conformal 구간으로 제공한다.
 
 90% 구간의 반폭은 다음과 같다.
 
