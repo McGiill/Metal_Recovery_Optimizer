@@ -62,6 +62,12 @@ class FeatureBuilder(BaseEstimator, TransformerMixin):
         self.derived = derived
         self.arrhenius_k = arrhenius_k
 
+    def __setstate__(self, state):
+        # arrhenius_k 가 생기기 전(p3-v0.1)에 저장한 모델에는 이 속성이 없다.
+        # 그때는 3000 K 고정이었으므로 같은 값으로 채워 예전 모델 파일도 그대로 읽는다.
+        state.setdefault("arrhenius_k", C.DEFAULT_EA_OVER_R_K)
+        super().__setstate__(state)
+
     def fit(self, X, y=None):
         self.feature_names_ = C.FEATURE_COLS + list(self.derived)
         return self
