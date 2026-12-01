@@ -182,20 +182,49 @@ def _outside_process_range(cfg, recipe: dict) -> list[str]:
     ]
 
 
-def test_real_flag_mode_warns_on_model_range_boundary(cfg, domains):
-    """flag(기본): 학습 범위 밖 공정 조건이면 경고가 붙고 신뢰도는 high 가 아니다."""
+@pytest.mark.parametrize("mode", ["flag", "prefer"])
+def test_real_range_warnings_match_recipe_and_lower_confidence(cfg, domains, mode):
+    """학습 범위 밖 공정 조건이면 그 수만큼 경고가 붙고, 범위 경고가 있으면 신뢰도는 high 가 아니다."""
     process, feed_dom = domains
+    cfg_mode = {**cfg, "model_range": {"mode": mode}}
     r = recommend(
-        dict(FEED_A), cfg=cfg, algo=ALGO, domain=process, feed_domain=feed_dom
+        dict(FEED_A), cfg=cfg_mode, algo=ALGO, domain=process, feed_domain=feed_dom
     )
     if r.recipe is None:
         pytest.skip("추천 조건 없음")
     outside = _outside_process_range(cfg, r.recipe)
     process_warnings = [w for w in r.warnings if "검증 실험 권장" in w]
     assert len(process_warnings) == len(outside)
-    if r.warnings:
+    # 원가 경고("원가 …")는 예측의 믿을 만함과 무관하므로 신뢰도를 내리지 않는다
+    if any(not w.startswith("원가") for w in r.warnings):
         assert r.confidence != "high"
     _strict_json(r)
+
+
+@pytest.mark.parametrize("feed", [FEED_A, FEED_C], ids=["A급", "C급"])
+def test_real_prefer_mode_is_exclude_when_possible_else_flag(cfg, domains, feed):
+    """prefer(기본): 범위 안에서 목표를 지키는 조건이 있으면 exclude 와, 없으면 flag 와 같은 결과."""
+    process, feed_dom = domains
+    assert get(cfg, "model_range.mode") == "prefer"
+    runs = {
+        mode: recommend(
+            dict(feed),
+            cfg={**cfg, "model_range": {"mode": mode}},
+            algo=ALGO,
+            domain=process,
+            feed_domain=feed_dom,
+        )
+        for mode in ("prefer", "exclude", "flag")
+    }
+    expected = runs["exclude"] if runs["exclude"].status == "ok" else runs["flag"]
+    got = runs["prefer"]
+    assert (got.status, got.recipe, got.warnings) == (
+        expected.status,
+        expected.recipe,
+        expected.warnings,
+    )
+    if got.recipe is not None:  # 기본 추천 기준은 원가 최소 — 원가 내역이 함께 온다
+        assert got.meta["objective"] == "cost_min" and got.economics is not None
 
 
 def test_real_exclude_mode_keeps_process_inside_model_range(cfg, domains):

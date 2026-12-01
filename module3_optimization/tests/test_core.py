@@ -6,6 +6,7 @@ import pytest
 
 from module3_optimization import constraints as C
 from module3_optimization.config import config_hash, load_config
+from module3_optimization.optimizers import select_best
 from module3_optimization.predictors import MockAnalyticPredictor, RecoveryModelAdapter
 from module3_optimization.problem import InputError, Problem, Recipe, validate_feed
 from module3_optimization.tests.conftest import unit_config
@@ -171,7 +172,7 @@ class _TempLimitedPredictor:
         )
 
 
-@pytest.mark.parametrize("mode", ["flag", "exclude"])
+@pytest.mark.parametrize("mode", ["flag", "prefer", "exclude"])
 def test_model_range_mode_flag_keeps_exclude_removes(feed_a, mode):
     cfg = unit_config({"model_range": {"mode": mode}, "domain": {"enabled": False}})
     problem = Problem(feed=feed_a, cfg=cfg, predictor=_TempLimitedPredictor())
@@ -181,12 +182,34 @@ def test_model_range_mode_flag_keeps_exclude_removes(feed_a, mode):
         )
     )
     assert out["range_process_ok"].tolist() == [True, False]
-    if mode == "flag":  # 표시만: 95 ℃도 후보로 남는다
+    assert out["range_out"].tolist() == [0, 1]
+    if mode in ("flag", "prefer"):  # 제약이 아니다: 95 ℃도 후보로 남는다
         assert "ok_model_range" not in out
         assert out["feasible"].tolist() == [True, True]
     else:  # 제외: 필수 제약이라 대체 해(hard_ok)에서도 빠진다
         assert out["feasible"].tolist() == [True, False]
         assert out["hard_ok"].tolist() == [True, False]
+    # prefer 만 줄 세우는 순서 맨 앞에 range_out 을 둔다
+    assert (problem.rank_keys[0] == "range_out") == (mode == "prefer")
+    assert problem.rank_keys[-len(cfg["tie_break"]) :] == cfg["tie_break"]
+
+
+def test_prefer_mode_ranks_in_range_candidates_before_cheaper_ones(feed_a):
+    """prefer: 더 비싸도 학습 범위 안 후보가 먼저. 범위 안이 없으면 범위 밖에서 가장 싼 것."""
+
+    def best(mode, U):
+        cfg = unit_config({"model_range": {"mode": mode}, "domain": {"enabled": False}})
+        problem = Problem(feed=feed_a, cfg=cfg, predictor=_TempLimitedPredictor())
+        return select_best(problem.evaluate(U), problem.rank_keys)
+
+    # 비용 = 황산 L (단위 테스트 기준). 900 L · 90 ℃ 는 범위 안, 800 L · 95 ℃ 는 범위 밖
+    mixed = pd.DataFrame(
+        {"acid_l": [900.0, 800.0], "temp_c": [90.0, 95.0], "time_hr": [6.0, 6.0]}
+    )
+    assert best("flag", mixed)["acid_l"] == 800.0
+    assert best("prefer", mixed)["acid_l"] == 900.0
+    all_out = mixed.assign(temp_c=95.0)
+    assert best("prefer", all_out)["acid_l"] == 800.0
 
 
 def test_predictor_without_range_columns_counts_as_in_range(cfg, feed_a):
@@ -232,6 +255,18 @@ def test_validate_feed_rejects_impossible_composition(feed_a, change, bad):
 
 def test_validate_feed_keeps_optional_keys(feed_a):
     assert validate_feed(feed_a)["batch_id"] == "TEST-A"
+
+
+def test_default_config_is_cost_min_and_prefers_model_range():
+    """config.yaml 기본값 (2026-12-01 팀 결정): 원가 최소 · 학습 범위 안 우선 · 배치 원가 기준."""
+    cfg = load_config()
+    assert cfg["economics"]["enabled"] is True
+    assert cfg["economics"]["objective"] == "cost_min"
+    assert cfg["economics"]["cost_warning_krw_per_batch"] == 250000
+    assert cfg["model_range"]["mode"] == "prefer"
+    # 단위 테스트 기준 설정은 정답을 아는 황산 최소로 고정한다 (conftest.UNIT_BASE)
+    assert unit_config()["economics"]["enabled"] is False
+    assert unit_config({"economics": {"enabled": True}})["economics"]["enabled"] is True
 
 
 def test_config_hash_tracks_changes():

@@ -46,7 +46,7 @@ class GridSearch:
         start = time.perf_counter()
         history = problem.evaluate(make_grid(problem.variables, self.step_key))
         history["eval_order"] = np.arange(len(history))
-        best = select_best(history, problem.cfg["tie_break"])
+        best = select_best(history, problem.rank_keys)
         return OptResult(
             history=history,
             best=best,

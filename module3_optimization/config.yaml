@@ -31,8 +31,8 @@ decision_variables:
 ratio_constraints:
   acid_per_feed: { min: 2.35, max: 16.16 }
 
-# 비용 = Σ weight × 변수값. 단가 정보가 없어 황산량을 대리 비용으로 쓴다.
-# economics.enabled: true 이면 이 대신 아래 실제 단가 기반 원가(원)를 쓴다.
+# 비용 = Σ weight × 변수값. 황산량을 대리 비용으로 쓰는 종전 방식 (acid_proxy).
+# economics.enabled: true (기본) 이면 이 대신 아래 실제 단가 기반 원가(원)를 쓴다.
 cost:
   weights: { acid_l: 1.0, temp_c: 0.0, time_hr: 0.0 }
 
@@ -41,8 +41,17 @@ cost:
 #   objective: acid_proxy (위 cost.weights) | cost_min (목표 지키며 원가 최소, B안)
 #              | profit_max (목표 지키며 금속 가치 − 원가 최대, C안)
 economics:
-  enabled: false              # 기본 꺼 둠 — 비교 결과를 보고 켤지 결정 (DEVELOPMENT_PLAN 8.3)
+  # 2026-12-01 팀 결정: 추천 기준을 황산 최소 → 원가 최소로 바꾼다
+  # (추천 가능한 39건에서 황산 최소 대비 원가 평균 −3.8%).
+  # false 로 두면 종전처럼 황산 L 최소(acid_proxy)이고 결과의 economics 는 null 이다.
+  enabled: true
   objective: cost_min
+  # 배치 원가(원)가 이 값을 넘으면 "원가 … 기준 … 초과" 경고를 붙인다. 추천은 그대로 낸다 —
+  # "목표를 지키려면 이만큼 든다"를 알리는 표시다. null 이면 경고하지 않는다.
+  # 기준값은 임의로 정한 값이다: 원가 최소 추천 39건이 ₩207,486 ~ ₩256,027 (중앙값 ₩234,224),
+  # ₩250,000 을 넘는 4건은 모두 반응 7시간 레시피다. 1 t당이 아니라 배치당으로 본다 —
+  # 원료가 62% 늘어도 원가는 20%만 늘어, 1 t당으로 나누면 작은 배치만 걸린다 (2026-12-01).
+  cost_warning_krw_per_batch: 250000
   basis: "가정 단가 (2026-11 공개 자료 + 설비 규모 가정)"
   fx_krw_per_usd: 1340        # 2026-11 중순 [S28]
   acid:
@@ -91,13 +100,16 @@ domain:
 
 # 예측 모델(Module 2) 학습 범위 — 변수별 1~99 백분위 (RecoveryModel.feature_range_).
 # domain(kNN 거리)과 별개다. Module 2 predict_batch 의 out_of_domain 표시와 같은 기준.
-#   flag    : 공정 조건(황산 · 온도 · 시간)이 범위 밖이어도 추천하되 "검증 실험 권장" 경고 +
-#             신뢰도 한 단계 하향 (기본). 멘토링 2026-11-16: 탐색 상한 95 ℃ 유지.
-#   exclude : 공정 조건이 범위 밖인 후보를 제외 (제약).
+#   prefer  : 목표를 지키는 후보 중 공정 조건(황산 · 온도 · 시간)이 범위 안인 것을 먼저 고른다 (기본).
+#             범위 안에 그런 후보가 없을 때만 범위 밖 후보를 "검증 실험 권장" 경고 + 신뢰도 한 단계
+#             하향과 함께 낸다. 탐색 상한 95 ℃ 는 그대로다 (멘토링 2026-11-16) — 막지 않고 뒤로 미룬다.
+#             2026-12-01 팀 결정: 비용이 조금 더 들어도 범위 안 레시피를 준다 (원가 +0.1 ~ 1.6%).
+#   flag    : 범위를 보지 않고 가장 싼 후보를 고른다. 범위 밖이면 같은 경고 + 신뢰도 하향 (종전 기본).
+#   exclude : 공정 조건이 범위 밖인 후보를 제외 (제약). 범위 안에 없으면 목표 달성 불가가 된다.
 # 원료 성분 · 투입량이 범위 밖이면 mode 와 관계없이 경고 + 신뢰도 하향만 한다 (원료는 고를 수 없는 값).
 # 범위 정보가 없는 예측기(mock_analytic 등)에는 적용되지 않는다.
 model_range:
-  mode: flag
+  mode: prefer
 
 # 신뢰도 등급 (status=ok 일 때). high: σ 있음 + 유사 배치 ≥ high_similar,
 # medium: 유사 배치 ≥ medium_similar 또는 적용 범위 판정기 없음, 나머지 low.

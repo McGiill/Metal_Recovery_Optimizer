@@ -135,6 +135,12 @@
   .row { display: flex; justify-content: space-between; gap: 8px; margin: 2px 0; }
   .row span { color: var(--muted); }
   .mono { font-variant-numeric: tabular-nums; }
+  /* 원가 내역 (Module 3 economics) — 항목 · 비중 막대 · 금액 */
+  .econ-row { display: grid; grid-template-columns: 70px 1fr auto; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; }
+  .econ-row span { color: var(--muted); }
+  .econ-row i { display: block; height: 6px; border-radius: 3px; background: var(--accent); opacity: .55; }
+  .econ-total b { font-size: 15px; }
+  .econ-basis { margin-top: 4px; color: var(--accent); }
   .big3 { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 6px; }
   .big3 > div { background: #141a20; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
   .big3 small { display: block; color: var(--muted); font-size: 11px; }
@@ -389,8 +395,15 @@ const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 
 // 경고 임시 규칙 (명세 v3 5.2) — 원본 420행, 센티널 제외, 1~99 백분위.
-// 배재영 외삽 정책이 오면 어댑터가 Module 3 경고를 옮기고 이 값을 false 로 바꾼다.
+// Module 3 출력에 warnings 키가 있으면(schema 1.1~) 그 경고를 그대로 쓰고 이 규칙은 쓰지 않는다.
+// 이 규칙은 warnings 키가 없는 입력(schema 1.0 구버전 · 아래 테스트 시나리오)에만 쓴다.
 const USE_TEMP_WARN_RULES = true;
+// Module 3 경고 문구의 첫 단어 → 화면 경고 코드 (온도 경고면 온도 게이지도 강조한다)
+const M3_WARN_CODE = [['온도', 'W-TEMP'], ['황산', 'W-ACID'], ['시간', 'W-TIME'], ['원료', 'W-FEED'], ['원가', 'W-COST']];
+const m3WarnCode = (text) => (M3_WARN_CODE.find(([p]) => text.startsWith(p)) ?? [null, 'W-M3'])[1];
+// 데이터 밖 조건 경고인지. 입력 경고(W-INPUT)와 원가 기준 초과(W-COST)는 아니다 —
+// 원가 경고는 "비싸다"는 표시일 뿐 데이터 밖 조건이 아니라서, 화면 상태(초록 · 주황)와 공정 실행을 바꾸지 않는다
+const isDataWarn = (w) => w.code !== 'W-INPUT' && w.code !== 'W-COST';
 const WARN_THRESHOLDS = { acid_l: [421.2, 1488.8], temp_c: [40.8, 94.6], time_hr: [1.06, 7.96], minSimilar: 2 };
 const WARN_TEXT = { acid_l: ['W-ACID', '황산량', 'L'], temp_c: ['W-TEMP', '온도', '℃'], time_hr: ['W-TIME', '시간', 'hr'] };
 // 데이터 사전 정상 범위 (범위 밖 원료 강조용). 불순물(Cu · Fe · Al)은 적을수록 좋으므로 상한만 본다
@@ -410,6 +423,9 @@ const STATUS_STYLE = {
 };
 // 목표 달성 불가일 때 Module 3 message 대신 보여줄 고정 문구 — 근접 조건 수치를 다루지 않는다 (명세 v5 D5)
 const INFEASIBLE_MESSAGE = '허용 범위 안에서 목표를 만족하는 공정 조건이 없습니다.';
+// 원가 표시 (Module 3 schema 1.1 economics · meta.objective) — 추천 기준 이름과 원가 항목 이름
+const OBJECTIVE_KO = { acid_proxy: '황산 최소', cost_min: '원가 최소', profit_max: '이익 최대' };
+const ECON_KO = { acid: '황산', neutralization: '중화', heating: '가열', holding: '교반·보온', vapor: '증발·배기', reactor_time: '반응조 시간', carbon: '탄소' };
 // 원료 정보(feed)가 없는 입력을 오류로 볼지. Module 3 출력에 feed 가 추가되면(요청 R3) true 로 바꾼다.
 //   false: 정상 결과처럼 실행하되 "원료 정보 없음" 띠를 띄운다 / true: 입력 오류로 공정 정지
 const REQUIRE_FEED = false;
@@ -451,6 +467,11 @@ const module3V1 = {
       similarBatches: toNum(r.similar_batches), similarRaw: r.similar_batches ?? null,
       domainDistance: toNum(r.domain_distance), domainRaw: r.domain_distance ?? null,
       message: !has(r.message) ? '' : (typeof r.message === 'string' ? r.message : JSON.stringify(r.message)), evidence: null, warnings: [],
+      // Module 3 가 보낸 학습 범위 밖 경고 (schema 1.1~). 키가 없으면 null → 화면 임시 규칙으로 판단
+      m3Warnings: !has(r.warnings) ? null : (Array.isArray(r.warnings) ? r.warnings : [r.warnings]).map((w) => (typeof w === 'string' ? w : JSON.stringify(w))),
+      // 실제 단가 기반 원가 내역 (schema 1.1~, 원가 모드일 때만 객체) · 추천 기준 (황산 최소 / 원가 최소 / 이익 최대)
+      economics: r.economics && typeof r.economics === 'object' ? r.economics : null,
+      objective: has(r.meta?.objective) ? String(r.meta.objective) : null,
       modelVersion: String(r.meta?.model_version ?? ''), generatedAt: r.meta?.generated_at ?? null,
       missing,
     };
@@ -496,9 +517,14 @@ function validateTwinInput(inp) {
   return errors;
 }
 
-/** 명세 v3 5.2 — 실측 사례가 드문 조건 경고 (임시 규칙) */
+/** 데이터 밖 조건 경고. Module 3 warnings 가 있으면 그것을, 없으면 명세 v3 5.2 임시 규칙을 쓴다 */
 function applyWarningRules(inp) {
-  if (!USE_TEMP_WARN_RULES || !inp.recipe) return;
+  if (!inp.recipe) return;   // 목표 달성 불가 · 범위 밖 원료는 레시피를 버리므로 경고도 없다
+  if (inp.m3Warnings) {
+    for (const text of inp.m3Warnings) inp.warnings.push({ code: m3WarnCode(text), level: 'caution', source: 'module3', text });
+    return;
+  }
+  if (!USE_TEMP_WARN_RULES) return;
   for (const [k, [code, name, unit]] of Object.entries(WARN_TEXT)) {
     const v = inp.recipe[k], [lo, hi] = WARN_THRESHOLDS[k];
     if (!isNum(v)) continue;
@@ -520,7 +546,7 @@ function toTwinInput(json, opts = {}) {
   if (inp.status === 'infeasible') {
     // 가장 근접한 조건 기능은 쓰지 않는다 — Module 3가 보내도 레시피 · 예측 · 부족분 · 신뢰도를 버린다 (명세 v5 D3 · D4)
     Object.assign(inp, { recipe: null, prediction: null, shortfall: null, recipeRaw: null, predictionRaw: null, shortfallRaw: null,
-      confidence: null, similarBatches: null, similarRaw: null });
+      confidence: null, similarBatches: null, similarRaw: null, economics: null });
   }
   const errors = validateTwinInput(inp);
   if (REQUIRE_FEED && !inp.feed) errors.push('원료 정보(feed)가 없습니다');
@@ -530,7 +556,7 @@ function toTwinInput(json, opts = {}) {
 }
 
 function screenState(inp) {
-  if (inp.status === 'ok') return inp.warnings.some((w) => w.code !== 'W-INPUT') ? 'OK_WARN' : 'OK';
+  if (inp.status === 'ok') return inp.warnings.some(isDataWarn) ? 'OK_WARN' : 'OK';
   if (inp.status === 'out_of_domain') return 'OOD';
   return 'INFEASIBLE';
 }
@@ -550,11 +576,17 @@ function toViewModel(inp) {
   return {
     ...inp, state, style: STATUS_STYLE[state],
     grade: f?.grade ?? null, impurityTotal, recoveredKg, feedOut,
-    dataWarnings: inp.warnings.filter((w) => w.code !== 'W-INPUT'),
+    dataWarnings: inp.warnings.filter(isDataWarn),
     inputWarnings: inp.warnings.filter((w) => w.code === 'W-INPUT'),
+    // 배치 원가 기준 초과 (Module 3 "원가 …" 경고) — 원가 칸에만 보여주고 공정은 그대로 돌린다
+    costWarnings: inp.warnings.filter((w) => w.code === 'W-COST'),
     targetRaised: inp.target.ni !== DEFAULT_TARGET.ni || inp.target.co !== DEFAULT_TARGET.co,
     isTest: inp.source === 'test',
     isOk: state === 'OK' || state === 'OK_WARN',
+    // 공정 조건 경고(황산 · 온도 · 시간 · 유사 배치)가 있으면 공정 대기. 원료 경고(W-FEED)만 있으면 공정은 돈다
+    // — 원료는 작업자가 고를 수 없는 값이고, 이 경고는 "예측 신뢰도 낮음"이지 "레시피로 돌리면 안 됨"이 아니다.
+    // 원가 기준 초과(W-COST)는 데이터 밖 조건이 아니므로 여기서 세지 않는다 (isDataWarn)
+    processBlocked: state === 'OK_WARN' && inp.warnings.some((w) => isDataWarn(w) && w.code !== 'W-FEED'),
   };
 }
 
@@ -2009,6 +2041,29 @@ function feedLine(vm) {
     + (vm.feedOut.length ? `<br><span class="badval">데이터 사전 범위 밖: ${vm.feedOut.map((k) => `${FEED_LABEL[k]} (${FEED_RANGES[k][0]}~${FEED_RANGES[k][1]})`).join(', ')}</span>` : '');
 }
 
+/** Module 3 economics → 원가 내역 (원 / 배치). 숫자로 읽히지 않는 값은 글자 그대로 보여준다.
+ *  단가 가정 문구(assumptions.basis · acid.price_basis)를 함께 띄워 가정 단가라는 점을 드러낸다 */
+function econBlock(e) {
+  const won = (v) => {
+    const n = toNum(v);
+    return n === null ? show(v) : `${n < 0 ? '−' : ''}₩${Math.abs(Math.round(n)).toLocaleString('ko-KR')}`;
+  };
+  const obj = (v) => (v && typeof v === 'object' ? v : {});
+  const total = toNum(e.total_cost);
+  const rows = Object.entries(obj(e.breakdown)).filter(([, v]) => toNum(v) !== 0).map(([k, v]) => {
+    const n = toNum(v), w = total > 0 && n !== null ? clamp01(n / total) * 100 : 0;
+    return `<div class="econ-row"><span>${esc(ECON_KO[k] ?? k)}</span><i style="width:${w.toFixed(1)}%"></i><b class="mono">${won(v)}</b></div>`;
+  }).join('');
+  const a = obj(e.assumptions);
+  const basis = [a.basis, obj(a.acid).price_basis].filter((x) => x != null && x !== '').map((x) => esc(x)).join('<br>');
+  const perT = obj(e.per_tonne_feed).total_cost;
+  return `<div class="row econ-total"><span>배치 원가</span><b class="mono">${won(e.total_cost)}</b></div>${rows}
+    <div class="row" style="margin-top:4px"><span>회수 금속 가치</span><b class="mono">${won(e.metal_value)}</b></div>
+    <div class="row"><span>차이 (가치 − 원가)</span><b class="mono">${won(e.profit)}</b></div>
+    ${perT != null ? `<div class="small">원료 1 t당 원가 ${won(perT)}</div>` : ''}
+    ${basis ? `<div class="small econ-basis">${basis}</div>` : ''}`;
+}
+
 function renderCard(vm) {
   const s = vm.state, f = vm.feed, r = vm.recipe, p = vm.prediction, k = vm.recoveredKg;
   const card = document.getElementById('recipeCard');
@@ -2030,7 +2085,7 @@ function renderCard(vm) {
   // 레시피 · 예측
   if (r) {
     const rr = vm.recipeRaw;
-    const title = '레시피';
+    const title = vm.objective ? `레시피 · 기준 ${esc(OBJECTIVE_KO[vm.objective] ?? vm.objective)}` : '레시피';
     if (rr && typeof rr === 'object') {
       const apf = isNum(r.acid_per_feed) ? `${f2(r.acid_per_feed)} L/kg` : (rr.acid_per_feed != null ? show(rr.acid_per_feed) : '');
       parts.push(sec(title, `<div class="big3">
@@ -2038,7 +2093,9 @@ function renderCard(vm) {
         <div><small>온도</small><b>${show(rr.temp_c)}</b> ℃</div>
         <div><small>시간</small><b>${show(rr.time_hr)}</b> hr</div></div>`));
     } else parts.push(sec(title, `<div>${show(rr)}</div>`));   // 레시피 자리에 객체가 아닌 값(메시지 등)
-    if (s === 'OK_WARN') parts.push('<div class="small" style="margin:-2px 0 6px">데이터 밖 조건이라 3D 공정을 시연하지 않습니다.</div>');
+    if (s === 'OK_WARN') parts.push(vm.processBlocked
+      ? '<div class="small" style="margin:-2px 0 6px">데이터 밖 조건이라 3D 공정을 시연하지 않습니다.</div>'
+      : '<div class="small" style="margin:-2px 0 6px">원료가 학습 범위 밖이라 예측 신뢰도가 낮습니다 — 공정은 시연합니다.</div>');
   }
   if (p) {
     const pr = vm.predictionRaw && typeof vm.predictionRaw === 'object' ? vm.predictionRaw : null;
@@ -2055,6 +2112,11 @@ function renderCard(vm) {
       ? `<div class="row"><span>Ni</span><b class="mono">${f1(k.ni)} kg</b></div><div class="row"><span>Co</span><b class="mono">${f1(k.co)} kg</b></div>
          <div class="small">황산염 환산 NiSO₄·6H₂O ${f1(k.niSulfate)} kg · CoSO₄·7H₂O ${f1(k.coSulfate)} kg</div>`
       : `<span class="miss">${f ? '예측값을 숫자로 읽을 수 없음' : '원료 정보 없음'} — 계산 불가</span>`));
+  }
+  if (vm.isOk && (vm.economics || vm.costWarnings.length)) {
+    // 원가 기준 초과 경고는 원가 칸 맨 위에 둔다 (데이터 밖 조건 목록과 섞지 않는다)
+    const over = vm.costWarnings.length ? `<ul class="warnlist">${vm.costWarnings.map((w) => `<li>${esc(w.text)}</li>`).join('')}</ul>` : '';
+    parts.push(sec(`${over ? '⚠ ' : ''}예상 원가 · 가정 단가`, over + (vm.economics ? econBlock(vm.economics) : '')));
   }
   if (vm.isOk) {
     const conf = vm.confidence ? CONF_KO[vm.confidence] ?? vm.confidence : '-';
@@ -2223,8 +2285,10 @@ function main() {
   /** 검증된 내부 형식을 화면 전체에 적용 */
   function applyInput(input) {
     vm = toViewModel(input);
-    // 공정은 경고 없는 추천이고 레시피가 숫자로 읽힐 때만 돈다 — 그 밖은 전부 대기 (명세 v5 2장)
-    const mapped = vm.state === 'OK' ? mapRecipe(vm) : null;
+    // 공정은 공정 조건 경고가 없는 추천이고 레시피가 숫자로 읽힐 때만 돈다 — 그 밖은 전부 대기 (명세 v5 2장).
+    // 원료 경고만 있는 추천(주황)은 돈다.
+    const runnable = vm.state === 'OK' || (vm.state === 'OK_WARN' && !vm.processBlocked);
+    const mapped = runnable ? mapRecipe(vm) : null;
     const mode = mapped ? 'FULL' : 'IDLE';
     params = mapped ?? idleParams(vm);
     for (const G of ['A', 'B', 'C']) raw.labels[G].userData.el.classList.toggle('current', G === vm.grade);
@@ -2265,7 +2329,7 @@ function main() {
       scenario: opts.scenario ?? null, adapter: '-', status: null, batchId: null, feed: null, grade: null,
       target: { ...DEFAULT_TARGET }, recipe: null, prediction: null, shortfall: null, confidence: null,
       similarBatches: null, domainDistance: null, message: msg, evidence: null, warnings: [], dataWarnings: [],
-      inputWarnings: [], modelVersion: '', missing: [], impurityTotal: null, recoveredKg: null, feedOut: [],
+      inputWarnings: [], costWarnings: [], modelVersion: '', missing: [], impurityTotal: null, recoveredKg: null, feedOut: [],
       targetRaised: false, hint: '',
     };
     params = idleParams(vm);
