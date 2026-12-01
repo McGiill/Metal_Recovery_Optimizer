@@ -1699,7 +1699,7 @@ function buildTanksAndPipes(scene) {
     c.fillStyle = '#495057'; c.font = '18px sans-serif'; c.fillText(sub, 106, 90);
   }).tex;
 
-  function tank(id, x, z, r, h, mat, text, sub, color, labelHtml, kind = 'name') {
+  function tank(id, x, z, r, h, mat, text, sub, color, labelHtml, kind = 'name', labelDy = 0.75) {
     const t = new THREE.Group(); t.name = id;
     place(t, mesh(cylGeo(r + 0.1, r + 0.1, 0.15, 32), M.concrete), 0, 0.075, 0);
     place(t, mesh(cylGeo(r, r, h, 40), mat, { cast: true }), 0, 0.15 + h / 2, 0);
@@ -1710,11 +1710,12 @@ function buildTanksAndPipes(scene) {
     // 방류벽
     const bw = r * 2 + 0.7, bh = 0.35;
     for (const [w, d, px, pz] of [[bw, 0.12, 0, bw / 2], [bw, 0.12, 0, -bw / 2], [0.12, bw, bw / 2, 0], [0.12, bw, -bw / 2, 0]]) place(t, mesh(boxGeo(w, bh, d), M.concrete), px, bh / 2, pz);
-    const lbl = makeLabel(labelHtml, kind === 'value' ? 'live' : '', kind); lbl.position.set(0, h + 0.75, 0); t.add(lbl); t.userData.label = lbl;
+    const lbl = makeLabel(labelHtml, kind === 'value' ? 'live' : '', kind); lbl.position.set(0, h + labelDy, 0); t.add(lbl); t.userData.label = lbl;
     t.position.set(x, 0, z); scene.add(t); registerEquip(t, id);
     return t;
   }
-  out.acidTank = tank('acidTank', -2.5, -6, 0.9, 2.4, M.hdpe, 'H₂SO₄', '황산 · 침출제', '#c92a2a', '<b>황산 탱크</b> · -', 'value');
+  // 황산 탱크 라벨은 탱크 위 2.6 m 에 띄운다 — 기본 높이(0.75)면 대각선 · 반응조 시점에서 침출 반응조 라벨(온도 · 시간) 뒤에 겹쳐 둘 다 읽기 어렵다
+  out.acidTank = tank('acidTank', -2.5, -6, 0.9, 2.4, M.hdpe, 'H₂SO₄', '황산 · 침출제', '#c92a2a', '<b>황산 탱크</b> · -', 'value', 2.6);
   out.peroxideTank = tank('peroxideTank', 0.2, -6.5, 0.6, 1.8, M.hdpeBlue, 'H₂O₂', '과산화수소 · 환원제', '#1c7ed6', '<b>과산화수소 탱크</b>');
 
   const pipes = new THREE.Group(); pipes.name = 'pipes'; scene.add(pipes);
