@@ -7,8 +7,10 @@
   2. 원료가 학습 범위 밖 → status = out_of_domain
   3. 최적화 (기본 grid)
   4. 실행 가능 해 → 현장 단위 반올림 · 재평가 → 여전히 실행 가능한 첫 후보 → ok
+     (model_range.mode = prefer 면 학습 범위 안 후보가 먼저, 없을 때만 범위 밖)
      없으면 select_closest → infeasible + shortfall
-  5. 예측 구간 μ ± interval_z·σ, 신뢰도 등급, 유사 배치 수
+  5. 예측 구간 μ ± interval_z·σ, 신뢰도 등급, 유사 배치 수,
+     경고 (학습 범위 밖 · 배치 원가 기준 초과)
   6. Recipe 반환
 
     python -m module3_optimization.recommend --batch-id BP-2025-0048
@@ -134,7 +136,11 @@ def recommend(
     if domain is not None:
         similar = int(domain.similar_count(x_row)[0])
     has_std = bool(row["ni_std"] > 0 or row["co_std"] > 0)
-    warnings = range_warnings(predictor, x_row)
+    # 신뢰도는 학습 범위 경고로만 내린다. 원가 경고는 예측의 믿을 만함과 무관하다.
+    range_warn = range_warnings(predictor, x_row)
+    warnings = range_warn + (
+        cost_warnings(cfg, row, problem.model_range_mode) if status == STATUS_OK else []
+    )
 
     recipe = {var: _num(row[var]) for var in DECISION_VARS}
     recipe["acid_per_feed"] = round(float(row["acid_per_feed"]), 2)
@@ -155,7 +161,7 @@ def recommend(
         prediction=prediction,
         shortfall=shortfall,
         confidence=grade_confidence(
-            cfg, status, similar, has_std, in_model_range=not warnings
+            cfg, status, similar, has_std, in_model_range=not range_warn
         ),
         similar_batches=similar,
         domain_distance=(
@@ -170,14 +176,17 @@ def recommend(
 
 
 def _snap_and_verify(problem: Problem, history: pd.DataFrame) -> pd.Series | None:
-    """상위 실행 가능 후보를 현장 단위로 반올림 → 재평가 → 여전히 실행 가능한 최선."""
-    ranked = rank_feasible(history, problem.cfg["tie_break"]).head(SNAP_CANDIDATES)
+    """상위 실행 가능 후보를 현장 단위로 반올림 → 재평가 → 여전히 실행 가능한 최선.
+
+    줄 세우는 순서는 problem.rank_keys — prefer 모드면 학습 범위 안 후보가 비용보다 먼저다.
+    """
+    ranked = rank_feasible(history, problem.rank_keys).head(SNAP_CANDIDATES)
     if ranked.empty:
         return None
     snapped = round_to_unit(ranked[list(DECISION_VARS)], problem.variables)
     snapped = snapped.drop_duplicates()
     rechecked = problem.evaluate(snapped)
-    survivors = rank_feasible(rechecked, problem.cfg["tie_break"])
+    survivors = rank_feasible(rechecked, problem.rank_keys)
     return None if survivors.empty else survivors.iloc[0]
 
 
@@ -266,7 +275,8 @@ RANGE_LABELS = {
     "acid_l": ("황산", " L"),
     "temp_c": ("온도", " ℃"),
     "time_hr": ("시간", " hr"),
-    "feed_kg": ("원료 투입량", " kg"),
+    # 원료 경고 문구가 "원료 …" 로 시작하므로 "원료" 를 겹쳐 쓰지 않는다
+    "feed_kg": ("투입량", " kg"),
     "ni_pct": ("Ni 함량", "%"),
     "co_pct": ("Co 함량", "%"),
     "li_pct": ("Li 함량", "%"),
@@ -302,6 +312,29 @@ def range_warnings(predictor, x_row: pd.DataFrame) -> list[str]:
                 f"원료 {name} {fmt(v['value'])}{unit}는 예측 모델 학습 범위({span}) 밖 — 예측 신뢰도 낮음"
             )
     return out
+
+
+def cost_warnings(cfg: dict, row: pd.Series, range_mode: str = "flag") -> list[str]:
+    """배치 원가가 기준(economics.cost_warning_krw_per_batch)을 넘으면 경고 문구 1건.
+
+    추천은 바꾸지 않는다 — "목표를 지키려면 이만큼 든다"를 알리는 표시다. 원가를 계산하지
+    않았거나(economics 꺼짐) 기준이 null · 0 이면 [].
+    문구는 "원가"로 시작한다 (화면이 첫 단어로 경고 종류를 가른다 — Recipe.warnings).
+    """
+    limit = get(cfg, "economics.cost_warning_krw_per_batch")
+    if not E.enabled(cfg) or not limit or "c_total" not in row:
+        return []
+    cost, limit = float(row["c_total"]), float(limit)
+    if cost <= limit:
+        return []
+    text = f"원가 ₩{cost:,.0f} — 기준 ₩{limit:,.0f} 초과"
+    if E.objective(cfg) == "cost_min":
+        # prefer · exclude 로 범위 안에서 고른 해는 "범위 안 후보 중" 최소다 (범위 밖에 더 싼
+        # 후보가 있을 수 있다). 그 밖에는 목표를 지키는 모든 후보 중 최소다.
+        in_range_pick = range_mode != "flag" and bool(row.get("range_process_ok", True))
+        scope = "학습 범위 안에서 " if in_range_pick else ""
+        text += f" ({scope}목표를 지키는 최소 원가)"
+    return [text]
 
 
 def _message(status: str, feed: dict, row: pd.Series, shortfall: dict | None) -> str:

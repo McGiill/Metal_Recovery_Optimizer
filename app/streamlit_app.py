@@ -29,6 +29,23 @@ from module3_optimization.recommend import feed_from_row, load_batches, recommen
 
 SCENE = ROOT / "module4_digital_twin/module4.html"
 EVIDENCE_COLS = ("acid_l", "temp_c", "time_hr", "ni_recovery_pct", "co_recovery_pct")
+# 추천 기준 (Module 3 economics.objective). 기본은 config.yaml 을 따른다 — 원가 최소 (2026-12-01).
+# acid_proxy 는 원가 모드를 끈 종전 방식(황산 L 최소)이다
+OBJECTIVES = {"acid_proxy": "황산 최소", "cost_min": "원가 최소", "profit_max": "이익 최대"}
+ECON_KO = {"acid": "황산", "neutralization": "중화", "heating": "가열", "holding": "교반·보온",
+           "vapor": "증발·배기", "reactor_time": "반응조 시간", "carbon": "탄소"}
+
+
+def with_objective(cfg: dict, objective: str) -> dict:
+    """기동 때 읽은 설정에 추천 기준만 바꿔 끼운다 (config.yaml 은 그대로)."""
+    econ = {**cfg.get("economics", {}), "enabled": objective != "acid_proxy"}
+    if objective != "acid_proxy":
+        econ["objective"] = objective
+    return {**cfg, "economics": econ}
+
+
+def won(v: float) -> str:
+    return f"{'−' if v < 0 else ''}₩{abs(v):,.0f}"
 
 st.set_page_config(page_title="금속 회수율 최적화", page_icon="⚗", layout="wide")
 
@@ -87,6 +104,13 @@ with left:
         "σ 는 검증 잔차 RMSE 와 ridge·rf·hgb 예측 편차를 합친 값으로, 보정된 확률이 아니므로 "
         "'90% 확률로 달성'을 뜻하지는 않는다."
     )
+    cfg_objective = cfg["economics"]["objective"] if cfg.get("economics", {}).get("enabled") else "acid_proxy"
+    objective = st.radio(
+        "추천 기준 (목표를 지키는 조건 중에서)", list(OBJECTIVES), format_func=OBJECTIVES.get,
+        index=list(OBJECTIVES).index(cfg_objective), horizontal=True,
+        help="원가 최소 (기본) · 이익 최대: 공개 자료와 설비 규모를 가정한 단가로 계산한다 "
+             "(module3_optimization/COST_BASED_OPTIMIZATION.md). 황산 최소: 황산량을 비용 대신 쓰는 종전 방식.",
+    )
     run = st.button("최적 레시피 추천", type="primary", use_container_width=True)
 
 # ── 추천 ─────────────────────────────────────────────────────────
@@ -94,8 +118,8 @@ if "recipe" not in st.session_state:
     st.session_state.recipe = None
     st.session_state.recipe_key = None
 
-# 원료나 목표를 바꾸면 이전 추천은 현재 입력의 결과가 아니다
-key = (bid, float(ni_min), float(co_min))
+# 원료 · 목표 · 추천 기준을 바꾸면 이전 추천은 현재 입력의 결과가 아니다
+key = (bid, float(ni_min), float(co_min), objective)
 
 if run:
     with st.spinner("격자 93,240점을 평가하는 중… (앙상블 σ 때문에 1초쯤 걸린다)"):
@@ -103,7 +127,8 @@ if run:
             rec = recommend(
                 feed_from_row(row),
                 target={"ni_recovery_pct": ni_min, "co_recovery_pct": co_min},
-                cfg=cfg, algo="grid", domain=process_dom, feed_domain=feed_dom,
+                cfg=with_objective(cfg, objective), algo="grid",
+                domain=process_dom, feed_domain=feed_dom,
             )
             st.session_state.recipe = rec.to_dict()
             st.session_state.recipe_key = key
@@ -116,11 +141,24 @@ with right:
     st.subheader("추천 결과")
     r = st.session_state.recipe if st.session_state.recipe_key == key else None
     if r is None and st.session_state.recipe is not None:
-        st.info("원료나 목표가 바뀌었다. **최적 레시피 추천** 을 다시 누른다.")
+        st.info("원료 · 목표 · 추천 기준이 바뀌었다. **최적 레시피 추천** 을 다시 누른다.")
     elif r is None:
         st.info("왼쪽에서 원료와 목표를 고르고 **최적 레시피 추천** 을 누른다.")
     elif r["status"] == "ok":
-        st.success(r["message"])
+        st.success(f"{r['message']} — 기준: {OBJECTIVES.get(r['meta'].get('objective'), '황산 최소')}")
+        # Module 3 경고 (schema 1.1) 는 첫 단어로 종류를 가른다. 3D 화면과 같은 규칙:
+        # 공정 조건(황산 · 온도 · 시간) 경고는 공정 대기, 원료 경고만 있으면 공정은 돈다.
+        # "원가 …"(배치 원가 기준 초과)는 데이터 밖 조건이 아니므로 아래 원가 칸에서 따로 보여 준다
+        cost_warn = [w for w in r.get("warnings") or [] if w.startswith("원가")]
+        range_warn = [w for w in r.get("warnings") or [] if not w.startswith("원가")]
+        if range_warn:
+            process_warn = any(not w.startswith("원료") for w in range_warn)
+            st.warning(
+                ("**데이터 밖 조건** — 검증 실험이 필요한 조건이라 3D 공정은 대기한다"
+                 if process_warn else
+                 "**원료가 학습 범위 밖** — 예측 신뢰도가 낮다 (3D 공정은 시연한다)")
+                + "\n\n" + "\n".join(f"- {w}" for w in range_warn)
+            )
         c = st.columns(4)
         c[0].metric("황산", f"{r['recipe']['acid_l']:,} L")
         c[1].metric("온도", f"{r['recipe']['temp_c']} ℃")
@@ -136,6 +174,35 @@ with right:
             f"신뢰도 {r['confidence']} · 유사 배치 {r['similar_batches']}건 · "
             f"적용 범위 거리 {r['domain_distance']} · {r['meta'].get('model_version', '')}"
         )
+        # 실제 단가 기반 원가 (원가 최소 · 이익 최대 기준일 때만 Module 3 가 채운다)
+        e = r.get("economics")
+        if e:
+            st.markdown("**예상 원가** (배치 1회, 가정 단가)")
+            if cost_warn:
+                st.warning(
+                    "**원가 기준 초과** — 추천 레시피는 그대로다 (이 경고는 3D 공정을 멈추지 않는다)\n\n"
+                    + "\n".join(f"- {w}" for w in cost_warn)
+                )
+            m = st.columns(3)
+            m[0].metric("배치 원가", won(e["total_cost"]))
+            m[1].metric("회수 금속 가치", won(e["metal_value"]))
+            m[2].metric("차이 (가치 − 원가)", won(e["profit"]))
+            st.dataframe(
+                pd.DataFrame(
+                    [(ECON_KO.get(k, k), won(v), v / e["total_cost"] * 100)
+                     for k, v in e["breakdown"].items() if v],
+                    columns=["항목", "금액", "비중"],
+                ),
+                hide_index=True, use_container_width=True,
+                column_config={"비중": st.column_config.ProgressColumn(
+                    format="%.0f%%", min_value=0, max_value=100)},
+            )
+            a = e["assumptions"]
+            st.caption(
+                f"원료 1 t당 원가 {won(e['per_tonne_feed']['total_cost'])} · {a['basis']} · "
+                f"{a['acid']['price_basis']} · 황산 농도 {a['acid']['molarity']:g} M 가정 · "
+                f"반응조 1시간 {won(a['reactor_hour_krw'])}"
+            )
     else:
         st.warning(r["message"])
         if r.get("shortfall"):

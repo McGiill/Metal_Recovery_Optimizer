@@ -4,9 +4,12 @@
 
 Problem 은 알고리즘과 무관하다. 모든 최적화기는 Problem.evaluate() 만 호출한다.
 
-    minimize   cost(u)                      (기본: acid_l)
+    minimize   cost(u)                      (기본: 원가 c_total — economics.objective)
     subject to μ_Ni − z·σ_Ni ≥ 95,  μ_Co − z·σ_Co ≥ 90
                u ∈ 박스 · 비율 · (적용 범위)
+
+    model_range.mode = prefer (기본) 이면 예측 모델 학습 범위 안 후보를 비용보다 먼저 본다
+    (Problem.rank_keys).
 """
 
 from __future__ import annotations
@@ -56,7 +59,9 @@ STATUSES = (STATUS_OK, STATUS_INFEASIBLE, STATUS_OUT_OF_DOMAIN)
 # 1.1 (2026-11-30): "warnings" (예측 모델 학습 범위 밖 경고) · "economics" (실제 단가 기반
 #     원가 내역, economics.enabled 일 때만 값, 아니면 null) 추가. 기존 키는 그대로.
 SCHEMA_VERSION = "1.1"
-MODEL_RANGE_MODES = ("flag", "exclude")
+# prefer: 학습 범위 안 후보를 먼저 고르고 없을 때만 범위 밖 (기본) / flag: 범위를 보지 않고
+# 고른 뒤 경고만 / exclude: 범위 밖 후보를 제약으로 제외. 설명은 config.yaml model_range.
+MODEL_RANGE_MODES = ("prefer", "flag", "exclude")
 
 
 class InputError(ValueError):
@@ -188,6 +193,16 @@ class Problem:
             raise ValueError(f"model_range.mode 는 {MODEL_RANGE_MODES} 중 하나: {mode}")
         return mode
 
+    @property
+    def rank_keys(self) -> list[str]:
+        """실행 가능 해를 줄 세우는 열 순서 (모두 작은 쪽 우선). 최적화기 · recommend 가 같이 쓴다.
+
+        prefer 모드는 tie_break 앞에 range_out(학습 범위 밖 = 1)을 둔다. 그래서 범위 안 후보가
+        하나라도 있으면 그중 가장 싼 것을, 없을 때만 범위 밖에서 가장 싼 것을 고른다.
+        """
+        keys = list(self.cfg["tie_break"])
+        return ["range_out", *keys] if self.model_range_mode == "prefer" else keys
+
     # ── 평가 ────────────────────────────────────────────────
 
     def evaluate(self, U: pd.DataFrame) -> pd.DataFrame:
@@ -215,6 +230,8 @@ class Problem:
         # 예측 모델 학습 범위 판정 (선택 열). 범위 정보가 없는 예측기는 '범위 안'으로 본다.
         for col in RANGE_COLS:
             out[col] = pred[col].astype(bool) if col in pred else True
+        # 공정 조건이 학습 범위 밖이면 1. prefer 모드의 첫 정렬 기준 (rank_keys)
+        out["range_out"] = (~out["range_process_ok"]).astype(int)
         out["acid_per_feed"] = out["acid_l"] / self.feed["feed_kg"]
         out["uncertainty"] = out["ni_std"] + out["co_std"]
 
@@ -302,7 +319,8 @@ class Problem:
                 out["domain_distance"], hi=self.domain.threshold
             )
 
-        # 예측 모델 학습 범위: exclude 모드에서만 제약. flag 모드는 recommend 가 경고로 처리한다.
+        # 예측 모델 학습 범위: exclude 모드에서만 제약. prefer 는 정렬 순서(rank_keys)로,
+        # flag 는 recommend 의 경고로 처리한다.
         # 원료 범위(range_feed_ok)는 고를 수 없는 값이라 제약에 넣지 않는다.
         if self.model_range_mode == "exclude":
             in_range = out["range_process_ok"]
@@ -337,7 +355,8 @@ class Recipe:
     similar_batches: int | None = None
     domain_distance: float | None = None
     message: str = ""
-    # 예측 모델 학습 범위 밖 등 경고 (문자열 목록)
+    # 경고 문자열 목록. 첫 단어로 종류를 가른다: "황산 · 온도 · 시간 …" 공정 조건이 학습 범위 밖,
+    # "원료 …" 원료가 학습 범위 밖, "원가 …" 배치 원가가 기준 초과
     warnings: list = field(default_factory=list)
     # 실제 단가 기반 원가 내역 (economics.enabled 일 때). 단가 가정 · 근거 포함
     economics: dict | None = None

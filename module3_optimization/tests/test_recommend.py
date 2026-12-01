@@ -255,6 +255,7 @@ def range_aware(monkeypatch):
 def test_flag_mode_keeps_boundary_recipe_with_warning(
     cfg_nodomain, feed_a, range_aware
 ):
+    cfg_nodomain["model_range"] = {"mode": "flag"}
     r = recommend(feed_a, cfg=cfg_nodomain)
     assert r.status == "ok" and r.recipe["temp_c"] == 95  # 가짜 모델의 최적은 95 ℃
     assert len(r.warnings) == 1 and "검증 실험 권장" in r.warnings[0]
@@ -274,7 +275,35 @@ def test_exclude_mode_moves_recipe_inside_range(cfg_nodomain, feed_a, range_awar
     assert r.warnings == [] and r.confidence == "medium"
 
 
+def test_prefer_mode_picks_in_range_recipe_when_one_exists(
+    cfg_nodomain, feed_a, range_aware
+):
+    """prefer(config.yaml 기본): 범위 안에 목표를 지키는 조건이 있으면 exclude 와 같은 레시피."""
+    assert cfg_nodomain["model_range"]["mode"] == "prefer"
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    cfg_nodomain["model_range"] = {"mode": "exclude"}
+    ex = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe == ex.recipe and r.recipe["temp_c"] <= 94
+    assert r.warnings == [] and r.confidence == "medium"
+
+
+def test_prefer_mode_falls_back_to_out_of_range_with_warning(
+    cfg_nodomain, feed_a, range_aware
+):
+    """범위 안에 후보가 하나도 없으면 prefer 는 범위 밖 조건을 경고와 함께 내고, exclude 는 불가."""
+    cfg_nodomain["decision_variables"]["temp_c"] = {
+        "min": 95, "max": 95, "unit": 1, "coarse_step": 5,
+    }  # fmt: skip
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.status == "ok" and r.recipe["temp_c"] == 95
+    assert len(r.warnings) == 1 and "검증 실험 권장" in r.warnings[0]
+    assert r.confidence == "low"
+    cfg_nodomain["model_range"] = {"mode": "exclude"}
+    assert recommend(feed_a, cfg=cfg_nodomain).status == "infeasible"
+
+
 def test_warnings_are_written_to_csv(tmp_path, cfg_nodomain, feed_a, range_aware):
+    cfg_nodomain["model_range"] = {"mode": "flag"}
     path = tmp_path / "recipes.csv"
     report.write_csv([recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse")], path)
     df = pd.read_csv(path, encoding="utf-8-sig")
@@ -380,6 +409,83 @@ def test_card_and_csv_show_cost(tmp_path, cfg_nodomain, feed_a):
 def test_unknown_objective_is_rejected(cfg_nodomain, feed_a):
     with pytest.raises(ValueError):
         recommend(feed_a, cfg=econ_cfg(cfg_nodomain, "max_recovery"))
+
+
+# ── 배치 원가 기준 초과 경고 (2026-12-01) ────────────────────
+
+
+def test_cost_warning_is_added_above_limit_and_keeps_recipe_and_confidence(
+    cfg_nodomain, feed_a
+):
+    """기준을 넘으면 "원가 …" 경고 1건. 레시피 · 신뢰도는 그대로다 (알리기만 한다)."""
+    off = recommend(
+        feed_a,
+        cfg=econ_cfg(cfg_nodomain, cost_warning_krw_per_batch=None),
+        algo="grid_coarse",
+    )
+    over = recommend(
+        feed_a,
+        cfg=econ_cfg(cfg_nodomain, cost_warning_krw_per_batch=1),
+        algo="grid_coarse",
+    )
+    assert off.status == over.status == "ok" and off.warnings == []
+    assert over.recipe == off.recipe and over.confidence == off.confidence
+    (w,) = over.warnings
+    assert w.startswith("원가 ₩") and "기준 ₩1 초과" in w and "최소 원가" in w
+    assert f"₩{over.economics['total_cost']:,}" in w
+    assert "⚠ 원가 ₩" in report.format_card(over)
+
+
+def test_cost_warning_is_silent_at_or_below_limit(cfg_nodomain, feed_a):
+    cfg = econ_cfg(cfg_nodomain, cost_warning_krw_per_batch=None)
+    cost = recommend(feed_a, cfg=cfg, algo="grid_coarse").economics["total_cost"]
+    cfg["economics"]["cost_warning_krw_per_batch"] = cost + 1
+    assert recommend(feed_a, cfg=cfg, algo="grid_coarse").warnings == []
+
+
+def test_cost_warning_says_minimum_only_for_cost_min(cfg_nodomain, feed_a):
+    """이익 최대로 고른 조건은 최소 원가가 아니므로 "최소 원가"라고 쓰지 않는다."""
+    r = recommend(
+        feed_a,
+        cfg=econ_cfg(cfg_nodomain, "profit_max", cost_warning_krw_per_batch=1),
+        algo="grid_coarse",
+    )
+    (w,) = r.warnings
+    assert w.startswith("원가 ₩") and "최소 원가" not in w
+
+
+def test_cost_warning_needs_economics_and_ok_status(cfg_nodomain, feed_a, feed_c):
+    # 황산 최소(economics 꺼짐): 원가를 계산하지 않으므로 기준이 있어도 경고 없음
+    cfg_nodomain["economics"]["cost_warning_krw_per_batch"] = 1
+    assert recommend(feed_a, cfg=cfg_nodomain, algo="grid_coarse").warnings == []
+    # 목표 달성 불가: 추천이 아니므로 원가 경고를 붙이지 않는다
+    r = recommend(
+        feed_c,
+        cfg=econ_cfg(cfg_nodomain, cost_warning_krw_per_batch=1),
+        algo="grid_coarse",
+    )
+    assert r.status == "infeasible" and not any(
+        w.startswith("원가") for w in r.warnings
+    )
+
+
+def test_cost_warning_names_the_candidate_set_it_is_minimal_in(
+    cfg_nodomain, feed_a, range_aware
+):
+    """범위 안에서 고른 해는 "학습 범위 안에서" 최소. 범위 밖으로 물러난 해는 전체에서 최소."""
+    cfg = econ_cfg(cfg_nodomain, cost_warning_krw_per_batch=1)
+    assert cfg["model_range"]["mode"] == "prefer"
+    (w,) = recommend(feed_a, cfg=cfg).warnings
+    assert "(학습 범위 안에서 목표를 지키는 최소 원가)" in w
+
+    cfg["decision_variables"]["temp_c"] = {
+        "min": 95, "max": 95, "unit": 1, "coarse_step": 5,
+    }  # fmt: skip
+    r = recommend(feed_a, cfg=cfg)
+    process, cost = r.warnings  # 학습 범위 경고가 먼저, 원가 경고가 뒤
+    assert "검증 실험 권장" in process
+    assert cost.startswith("원가 ₩") and "(목표를 지키는 최소 원가)" in cost
+    assert r.confidence == "low"  # 범위 경고로만 한 단계 내려간다 (보통 → 낮음)
 
 
 @pytest.mark.parametrize(
