@@ -2200,7 +2200,7 @@ Module 2 README가 "`predict_batch()`의 out_of_domain 상태를 참고하라"�
 
 ### 8.4 진행 기록 (2026-11-23 ~ 11-30)
 
-> **2026-12-01 이후 달라진 기본값:** 이 절은 11-30까지의 기록이라 "`flag`(기본)" · "원가 모드 기본 꺼 둠"으로 적혀 있다. 지금 기본값은 원가 최소(`economics.enabled: true`) · 학습 범위 안 우선(`model_range.mode: prefer`) · 배치 원가 ₩250,000 초과 경고다 — [README.md 9. 결정 기록](README.md#9-결정-기록).
+> **2026-12-01 이후 달라진 기본값:** 이 절은 11-30까지의 기록이라 "`flag`(기본)" · "원가 모드 기본 꺼 둠"으로 적혀 있다. 지금 기본값은 이익 최대(`economics.enabled: true`, `objective: profit_max`) · 학습 범위 안 우선(`model_range.mode: prefer`) · 배치 원가 ₩250,000 초과 경고다 — [README.md 9. 결정 기록](README.md#9-결정-기록).
 
 #### 실제 환경 구성과 실행
 

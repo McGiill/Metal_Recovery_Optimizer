@@ -388,7 +388,7 @@ Co가 병목이므로 B안이 하는 일은 사실상 "Co 회수율을 목표까
 ### 8.3 진행 순서
 
 > **진행 (2026-11-30):** 1 ~ 3 완료 — `economics.py` · `config.yaml` `economics`(기본 꺼 둠) · `Problem.cost()` 연결 · Recipe `economics` 항목. 결과는 [DEVELOPMENT_PLAN.md 2단계](DEVELOPMENT_PLAN.md). 4 ~ 6 남음.
-> **2026-12-01:** `economics.enabled: true`를 기본으로 바꿨다 (추천 기준 = 원가 최소, B안). 이 문서의 "기본 꺼 둠" · "`enabled: false`가 기본" 서술은 그 전 상태다. 배치 원가 기준 초과 경고(`cost_warning_krw_per_batch: 250000`)를 추가했다 — [README.md 3.2](README.md#32-목표-함수).
+> **2026-12-01:** `economics.enabled: true`를 기본으로 바꿨다 (추천 기준 = 이익 최대, C안 `profit_max`. 같은 날 B안 원가 최소로 먼저 바꿨다가 정정). 이 문서의 "기본 꺼 둠" · "`enabled: false`가 기본" 서술은 그 전 상태다. 배치 원가 기준 초과 경고(`cost_warning_krw_per_batch: 250000`)를 추가했다 — [README.md 3.2](README.md#32-목표-함수).
 
 1. ~~확인 (코드 전): 멘토 · 현장에 4장 농도, 9.3 목록 질문~~ → 2026-11-16 멘토링 완료. 답이 없는 항목은 9.3의 가정값으로 진행
 2. `economics.py` + `config.yaml` 블록 + 단위 테스트 (하위 호환 · 환원 · 단조성 · 손계산)
