@@ -29,7 +29,7 @@ from module3_optimization.recommend import feed_from_row, load_batches, recommen
 
 SCENE = ROOT / "module4_digital_twin/module4.html"
 EVIDENCE_COLS = ("acid_l", "temp_c", "time_hr", "ni_recovery_pct", "co_recovery_pct")
-# 추천 기준 (Module 3 economics.objective). 기본은 config.yaml 을 따른다 — 원가 최소 (2026-12-01).
+# 추천 기준 (Module 3 economics.objective). 기본은 config.yaml 을 따른다 — 이익 최대 (2026-12-01).
 # acid_proxy 는 원가 모드를 끈 종전 방식(황산 L 최소)이다
 OBJECTIVES = {"acid_proxy": "황산 최소", "cost_min": "원가 최소", "profit_max": "이익 최대"}
 ECON_KO = {"acid": "황산", "neutralization": "중화", "heating": "가열", "holding": "교반·보온",
@@ -108,7 +108,8 @@ with left:
     objective = st.radio(
         "추천 기준 (목표를 지키는 조건 중에서)", list(OBJECTIVES), format_func=OBJECTIVES.get,
         index=list(OBJECTIVES).index(cfg_objective), horizontal=True,
-        help="원가 최소 (기본) · 이익 최대: 공개 자료와 설비 규모를 가정한 단가로 계산한다 "
+        help="이익 최대 (기본): 회수 금속 가치 − 원가가 가장 큰 조건. 원가 최소: 원가가 가장 낮은 조건. "
+             "둘 다 공개 자료와 설비 규모를 가정한 단가로 계산한다 "
              "(module3_optimization/COST_BASED_OPTIMIZATION.md). 황산 최소: 황산량을 비용 대신 쓰는 종전 방식.",
     )
     run = st.button("최적 레시피 추천", type="primary", use_container_width=True)

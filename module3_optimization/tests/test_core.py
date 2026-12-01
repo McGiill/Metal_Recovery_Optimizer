@@ -257,11 +257,11 @@ def test_validate_feed_keeps_optional_keys(feed_a):
     assert validate_feed(feed_a)["batch_id"] == "TEST-A"
 
 
-def test_default_config_is_cost_min_and_prefers_model_range():
-    """config.yaml 기본값 (2026-12-01 팀 결정): 원가 최소 · 학습 범위 안 우선 · 배치 원가 기준."""
+def test_default_config_is_profit_max_and_prefers_model_range():
+    """config.yaml 기본값 (2026-12-01 팀 결정): 이익 최대 · 학습 범위 안 우선 · 배치 원가 기준."""
     cfg = load_config()
     assert cfg["economics"]["enabled"] is True
-    assert cfg["economics"]["objective"] == "cost_min"
+    assert cfg["economics"]["objective"] == "profit_max"
     assert cfg["economics"]["cost_warning_krw_per_batch"] == 250000
     assert cfg["model_range"]["mode"] == "prefer"
     # 단위 테스트 기준 설정은 정답을 아는 황산 최소로 고정한다 (conftest.UNIT_BASE)

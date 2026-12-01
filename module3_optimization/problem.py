@@ -4,7 +4,7 @@
 
 Problem 은 알고리즘과 무관하다. 모든 최적화기는 Problem.evaluate() 만 호출한다.
 
-    minimize   cost(u)                      (기본: 원가 c_total — economics.objective)
+    minimize   cost(u)                      (기본: −(금속 가치 − 원가) — economics.objective)
     subject to μ_Ni − z·σ_Ni ≥ 95,  μ_Co − z·σ_Co ≥ 90
                u ∈ 박스 · 비율 · (적용 범위)
 

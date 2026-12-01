@@ -223,8 +223,8 @@ def test_real_prefer_mode_is_exclude_when_possible_else_flag(cfg, domains, feed)
         expected.recipe,
         expected.warnings,
     )
-    if got.recipe is not None:  # 기본 추천 기준은 원가 최소 — 원가 내역이 함께 온다
-        assert got.meta["objective"] == "cost_min" and got.economics is not None
+    if got.recipe is not None:  # 기본 추천 기준은 이익 최대 — 원가 내역이 함께 온다
+        assert got.meta["objective"] == "profit_max" and got.economics is not None
 
 
 def test_real_exclude_mode_keeps_process_inside_model_range(cfg, domains):

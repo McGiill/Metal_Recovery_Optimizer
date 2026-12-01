@@ -7,12 +7,12 @@
       쓴다 — 단조라 최소 황산량 정답을 이분 탐색으로 구할 수 있다. config.yaml 은 실제 모델
       (predictor.type: real) 그대로 두고, 테스트 설정에서만 예측기를 바꾼다.
       같은 이유로 목표 함수도 황산 최소(economics 꺼짐)를 기준으로 둔다 — config.yaml 기본은
-      원가 최소(2026-12-01)지만 정답을 아는 문제는 황산 최소다. 원가 · 원가 경고 테스트는
+      이익 최대(2026-12-01)지만 정답을 아는 문제는 황산 최소다. 원가 · 원가 경고 테스트는
       overrides 로 economics 를 켜서 본다 (test_recommend.econ_cfg).
 
   통합 테스트  (test_integration_real)
       Module 1 정제본 + Module 2 학습 모델로 실제 파이프라인이 동작하는지 본다.
-      config.yaml 기본값(원가 최소 · 범위 안 우선)을 그대로 쓴다. 파일이 없으면 skip 한다.
+      config.yaml 기본값(이익 최대 · 범위 안 우선)을 그대로 쓴다. 파일이 없으면 skip 한다.
 """
 
 import pytest
