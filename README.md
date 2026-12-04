@@ -23,7 +23,7 @@
 
 - 예측 모델: Ridge 회귀, 시험 구간 RMSE Ni 1.85 %p · Co 1.98 %p
 - 추천: 420건 중 39건에 레시피를 내고, 381건은 "달성 불가"와 가장 근접한 조건 · 부족분을 낸다. 추천 1건 약 0.3초
-- 검증: 테스트 332개. PR 과 main 반영마다 정제 → 학습 → 테스트가 자동으로 돈다
+- 검증: 테스트 336개. PR 과 main 반영마다 정제 → 학습 → 테스트가 자동으로 돈다
 
 **최종 산출물**
 
@@ -105,11 +105,11 @@ unzip Youngpoong.zip
 | Module 3 파레토 | `python -m module3_optimization.multi_objective --batch-id BP-2025-0048 --method both` | 프론티어 | P4 |
 | 데모 화면 | `streamlit run app/streamlit_app.py` | <http://localhost:8501> | P5 |
 | 실시간 예측 API | `uvicorn api.main:app --port 8000` | <http://localhost:8000/docs> | P5 |
-| 테스트 | `python -m pytest module1_preprocessing module2_prediction module3_optimization -q` | 332개 통과 | 전원 |
+| 테스트 | `python -m pytest module1_preprocessing module2_prediction module3_optimization -q` | 336개 통과 | 전원 |
 
 - 모듈 3 는 모듈 2 의 모델을 읽으므로 **학습을 먼저 돌려야 한다.**
 - 근거 표의 알고리즘 비교 절은 `artifacts/m3_compare/` 를 읽으므로 **알고리즘 비교를 먼저 돌린다.**
-- `pytest` 는 `requirements.txt` 에 없어 따로 설치한다 (`pip install pytest`). 컨테이너와 같은 `requirements-runtime.txt` 만 설치한 환경에서는 optuna · pymoo · shap · lime 이 필요한 14개를 건너뛰고 314개가 통과한다.
+- `pytest` 는 `requirements.txt` 에 없어 따로 설치한다 (`pip install pytest`). 컨테이너와 같은 `requirements-runtime.txt` 만 설치한 환경에서는 optuna · pymoo · shap · lime 이 필요한 14개를 건너뛰고 318개가 통과한다.
 
 실행 예시:
 

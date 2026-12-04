@@ -5,7 +5,7 @@
 > 파일 단위 → 함수 단위 → 코드 라인 단위로 설명한다.
 > 라인 번호는 `main` 브랜치 커밋 `eb4fdc9` 기준이다. 코드가 바뀌면 번호가 어긋날 수 있다.
 >
-> **2026-12-04 갱신 — 개발 마무리.** 이 문서의 본문(1 ~ 7장)은 2026-11-23 시점의 구현 설명이다. 그 뒤에 달라진 것은 아래 넷이고, 자세한 내용은 [8.5절](#85-진행-기록-2026-12-01--12-04)에 있다.
+> **2026-12-04 갱신 — 개발 마무리.** 이 문서의 본문(1 ~ 7장)은 2026-11-23 시점의 구현 설명이다. 줄 번호 링크는 2026-12-05 에 지금 코드의 같은 함수 · 같은 줄로 다시 맞췄다 (설명 문장은 그때 그대로다). 그 뒤에 달라진 것은 아래 넷이고, 자세한 내용은 [8.5절](#85-진행-기록-2026-12-01--12-04)에 있다.
 > - **목표 함수:** 황산량 최소 → **이익(금속 가치 − 원가) 최대**가 기본값 (`economics.objective: profit_max`, 2026-12-01). 본문의 "황산을 가장 적게 쓰는 조건"은 `acid_proxy` 모드의 설명으로 읽는다.
 > - **알고리즘 · 다목적:** Random · 베이지안(Optuna) · 유전 알고리즘 비교와 다목적 최적화(파레토)를 구현했다. `multi_objective.py`는 더 이상 빈 자리가 아니다.
 > - **현장 적용성 근거:** 필터 on/off · 등고선 · 민감도 · 경향성 · 등급별 · 백테스트 표와 그림을 만들었다 ([docs/figures/p4_evidence.md](../docs/figures/p4_evidence.md)).
@@ -427,11 +427,11 @@ F 문서                    ██████████  4/4   완료
 
 | 단계 | 코드 |
 |---|---|
-| 1 | [optimizers/grid.py:29](optimizers/grid.py#L29) `make_grid` |
-| 2~5 | [problem.py:159](problem.py#L159) `Problem.evaluate` |
-| 3 | [problem.py:171](problem.py#L171) `self.predictor.predict(X)` (호출은 한 번) |
-| 6 | [optimizers/base.py:38](optimizers/base.py#L38) `rank_feasible` |
-| 7 | [recommend.py:129](recommend.py#L129) 이후 |
+| 1 | [optimizers/grid.py:28](optimizers/grid.py#L28) `make_grid` |
+| 2~5 | [problem.py:267](problem.py#L267) `Problem.evaluate` |
+| 3 | [problem.py:288](problem.py#L288) `self.predictor.predict(X)` (호출은 한 번) |
+| 6 | [optimizers/base.py:50](optimizers/base.py#L50) `rank_feasible` |
+| 7 | [recommend.py:173](recommend.py#L173) 이후 |
 
 #### 작은 예시
 
@@ -575,7 +575,7 @@ cost → uncertainty(σ_Ni + σ_Co) → domain_distance → temp_c → time_hr
 | 용도 | z | 의미 | 쓰는 곳 |
 |---|---|---|---|
 | 판정 | **1.28** | 단측 90%: P(실제 ≥ 목표) ≥ 0.9 | `Problem.evaluate` |
-| 표시 | **1.645** | 양측 90% 구간 `[μ − 1.645σ, μ + 1.645σ]` | `recommend._interval` |
+| 표시 | **1.645** | 예측 참고 범위 `[μ − 1.645σ, μ + 1.645σ]` (정규분포라면 양측 90%. σ 가 보정된 값이 아니라 화면 · 카드에는 "90%"라고 적지 않는다 — 2026-12-05) | `recommend._interval` |
 
 "90%"라는 같은 말이 다른 양을 가리키므로 섞지 않았다.
 
@@ -640,9 +640,9 @@ constraints.py   predictors.py   domain.py                │
 
 | 입구 | 위치 | 누가 쓰나 |
 |---|---|---|
-| CLI `main()` | [recommend.py:294](recommend.py#L294), [355-356](recommend.py#L355-L356) `if __name__ == "__main__"` | 터미널: `python -m module3_optimization.recommend ...` |
-| `recommend()` 함수 | [recommend.py:53](recommend.py#L53) | P5 API 등 다른 코드. [optimize.py](optimize.py)가 이 함수를 그대로 재노출하는 공식 진입점 |
-| `recommend_all()` | [recommend.py:246](recommend.py#L246) | `--all` 일괄 처리 |
+| CLI `main()` | [recommend.py:619](recommend.py#L619), [685-686](recommend.py#L685-L686) `if __name__ == "__main__"` | 터미널: `python -m module3_optimization.recommend ...` |
+| `recommend()` 함수 | [recommend.py:70](recommend.py#L70) | P5 API 등 다른 코드. [optimize.py](optimize.py)가 이 함수를 그대로 재노출하는 공식 진입점 |
+| `recommend_all()` | [recommend.py:564](recommend.py#L564) | `--all` 일괄 처리 |
 
 다만 recommend.py는 **순서를 정하고 분기할 뿐**이고, 실제 계산은 다른 파일이 한다.
 
@@ -674,46 +674,46 @@ constraints.py   predictors.py   domain.py                │
 ```
 [CLI] python -m module3_optimization.recommend --batch-id BP-2025-0048
 │
-└ main(argv)                                           recommend.py:294
+└ main(argv)                                           recommend.py:619
   │  ▸ 명령행 인자   ◂ 종료 코드 (0 정상 / 2 입력 오류)
   │
   ├ load_config()                                      config.py:19
   │    ▸ config.yaml   ◂ cfg (dict). --ni-min · --co-min · --no-domain 을 cfg 에 반영
   │
-  ├ load_batches(cfg) → batch_id 로 행 필터            recommend.py:272
+  ├ load_batches(cfg) → batch_id 로 행 필터            recommend.py:597
   │    ▸ data/processed/batches.csv   ◂ 배치 1행 (DataFrame)
   │    ⤷ 행이 없으면 "배치 ID 없음", 종료 코드 2
   │
-  ├ feed_from_row(row)                                 recommend.py:235
+  ├ feed_from_row(row)                                 recommend.py:495
   │    ▸ 배치 1행   ◂ feed dict (원료 8키 + batch_id·grade, NaN → None)
   │
-  └ recommend(feed, cfg)                               recommend.py:53
+  └ recommend(feed, cfg)                               recommend.py:70
      │
-     ├ ① validate_feed(feed)                           problem.py:64
+     ├ ① validate_feed(feed)                           problem.py:83
      │     ▸ feed dict   ◂ clean dict (전부 float)
      │     ⤷ 키 누락·NaN·feed_kg ≤ 0 → InputError → main 이 stderr 출력, 종료 코드 2
      │
-     ├ ② build_domains(cfg)                            domain.py:98
+     ├ ② build_domains(cfg)                            domain.py:118
      │     ▸ 학습 배치 데이터
      │     ◂ process 판정기 (결정 변수 3축, 85 백분위 임계값)
      │       feed 판정기    (원료 8축, 99 백분위 임계값)
      │
-     ├ ③ build_predictor(cfg)                          predictors.py:230
+     ├ ③ build_predictor(cfg)                          predictors.py:346
      │     ▸ predictor.type   ◂ 예측기 (real → RecoveryModelAdapter, mock → MockAnalyticPredictor)
      │
-     ├ ④ feed 판정: feed_domain.distance(원료 1행)      recommend.py:89
+     ├ ④ feed 판정: feed_domain.distance(원료 1행)      recommend.py:118
      │     ▸ clean   ◂ 거리 1개
      │     ⤷ 거리 > 임계값 → Recipe(status="out_of_domain") 반환. 최적화는 아예 돌리지 않음
      │
-     ├ ⑤ Problem(feed, cfg, predictor, feature_fn, domain=process)     problem.py:118
+     ├ ⑤ Problem(feed, cfg, predictor, feature_fn, domain=process)     problem.py:210
      │     ◂ 문제 객체 (원료 재검증, 목표 병합 {Ni 95, Co 90})
      │
      ├ ⑥ get_optimizer("grid").run(problem)            optimizers/grid.py:42
      │  │
-     │  ├ make_grid(variables, "unit")                 optimizers/grid.py:29
+     │  ├ make_grid(variables, "unit")                 optimizers/grid.py:28
      │  │     ◂ U: 93,240행 × 3열 (acid_l, temp_c, time_hr)
      │  │
-     │  ├ problem.evaluate(U)                          problem.py:159
+     │  ├ problem.evaluate(U)                          problem.py:267
      │  │  ├ _attach_feed(U)         ◂ X: 93,240행 × (3 + 원료 8 + grade) — 모든 행에 같은 원료
      │  │  ├ feature_fn(X)           ◂ X (identity 면 그대로, P2 면 파생 변수 추가)
      │  │  ├ predictor.predict(X)    ◂ 93,240행 × [ni_pred, co_pred, ni_std, co_std]   ← 모델 호출 1회
@@ -726,28 +726,28 @@ constraints.py   predictors.py   domain.py                │
      │  │  └ 집계                    ◂ hard_ok (목표 외 전부 통과), feasible (전부 통과), violation, cost
      │  │     ◂ history: 93,240행 × 34열
      │  │
-     │  └ select_best(history, tie_break)             optimizers/base.py:45
+     │  └ select_best(history, tie_break)             optimizers/base.py:57
      │        ◂ feasible 중 (cost → uncertainty → domain_distance → temp_c → time_hr) 1등
      │     ◂ OptResult(history, best, n_evals=93,240, elapsed_s)
      │
-     ├ ⑦ _snap_and_verify(problem, history)           recommend.py:164
+     ├ ⑦ _snap_and_verify(problem, history)           recommend.py:276
      │     ▸ feasible 상위 50개 → 현장 단위 반올림 → 중복 제거 → evaluate 재실행
      │     ◂ 여전히 feasible 인 1등 → status = "ok"
      │     ⤷ 전체 격자가 아닌 알고리즘이 못 찾았으면 Grid 로 다시 탐색한 뒤 판단 (2026-12-04, meta.fallback)
-     │     ⤷ 없으면 select_closest(history)           optimizers/base.py:50
+     │     ⤷ 없으면 select_closest(history)           optimizers/base.py:62
      │         hard_ok 중 (shortfall_total → cost) 1등 → status = "infeasible"
      │         ⤷ hard_ok 조차 없으면 recipe 없이 infeasible 반환
      │
-     ├ ⑧ 근거 계산                                     recommend.py:129-146
+     ├ ⑧ 근거 계산                                     recommend.py:173-203
      │     _interval(μ, σ, 1.645)         ◂ 예측 구간 {mean, low, high} (0~100 으로 자름)
      │     process.similar_count(선택 조건) ◂ 유사 과거 배치 수
      │     grade_confidence(...)          ◂ high / medium / low
      │     _message(...)                  ◂ 안내문 (infeasible 이면 부족분 + 블렌딩 안내)
      │
-     └ ⑨ Recipe(...)                                   problem.py:258
+     └ ⑨ Recipe(...)                                   problem.py:511
            ◂ Recipe 객체 (meta 에 algorithm · n_evals · elapsed_ms · model_version · config_hash)
 │
-└ main: --json 이면 recipe.to_json(), 아니면 report.format_card(recipe)     report.py:45
+└ main: --json 이면 recipe.to_json(), 아니면 report.format_card(recipe)     report.py:92
 ```
 
 #### 3.3.2 실제 실행 추적 — 원료 A (`ok`로 끝나는 경우)
@@ -766,7 +766,7 @@ constraints.py   predictors.py   domain.py                │
 
 ---
 
-**① 입력 검증** — `validate_feed` ([problem.py:64](problem.py#L64))
+**① 입력 검증** — `validate_feed` ([problem.py:83](problem.py#L83))
 
 ```
 입력  {"batch_id": "TEST-A", "ni_pct": 25.0, ..., "feed_kg": 100.0}
@@ -776,7 +776,7 @@ constraints.py   predictors.py   domain.py                │
 
 필수 8키가 모두 있고 숫자이며 `feed_kg > 0`이라 통과한다. 하나라도 빠졌으면 여기서 `InputError`로 끝난다.
 
-**② 적용 범위 판정기 준비 (과거 데이터로 기준선 만들기)** — `build_domains` ([domain.py:98](domain.py#L98))
+**② 적용 범위 판정기 준비 (과거 데이터로 기준선 만들기)** — `build_domains` ([domain.py:118](domain.py#L118))
 
 Module 3 자체의 단계다. Module 2의 모델 학습과는 다르다. 회수율을 예측하는 게 아니라,
 나중에 "이 후보 조건이 과거 실험과 얼마나 가까운가"를 재기 위한 **기준선**을 만든다 (자세한 원리는 4.5절).
@@ -786,24 +786,24 @@ Module 3 자체의 단계다. Module 2의 모델 학습과는 다르다. 회수�
 | process | 황산·온도·시간 | 345 (공정 값이 빠진 배치 제외) | 거리 **0.534** (85 백분위) |
 | feed | 원료 성분 8개 | 251 (성분 값이 빠진 배치 제외) | 거리 **2.37** (99 백분위) |
 
-두 판정기의 배치 수가 다른 이유: 각자 **자기가 보는 항목**에 빈 값이 없는 배치만 쓰기 때문이다 ([domain.py:44](domain.py#L44)).
+두 판정기의 배치 수가 다른 이유: 각자 **자기가 보는 항목**에 빈 값이 없는 배치만 쓰기 때문이다 ([domain.py:51](domain.py#L51)).
 이 준비에 걸린 시간은 약 0.26초였다. 과거 데이터를 읽고 거리를 계산하는 시간이다.
 
-**③ 예측기 생성** — `build_predictor` ([predictors.py:230](predictors.py#L230))
+**③ 예측기 생성** — `build_predictor` ([predictors.py:346](predictors.py#L346))
 
 `MockAnalyticPredictor`가 생성된다. σ는 상수 Ni 1.62 · Co 1.84다. 실제 모델이면 `RecoveryModelAdapter`가 생성되고 σ는 행마다 다르다.
 
-**④ 원료 판정** — [recommend.py:89-100](recommend.py#L89-L100)
+**④ 원료 판정** — [recommend.py:118-131](recommend.py#L118-L131)
 
 ```
 원료 A 의 feed 거리 = 0.981   ≤   임계값 2.37   → 통과, 최적화로 진행
 ```
 
-**⑤ 문제 생성** — `Problem` ([problem.py:118](problem.py#L118))
+**⑤ 문제 생성** — `Problem` ([problem.py:210](problem.py#L210))
 
 목표는 `{"ni_recovery_pct": 95.0, "co_recovery_pct": 90.0}`, process 판정기가 `domain`으로 붙는다.
 
-**⑥-1 후보 생성** — `make_grid` ([optimizers/grid.py:29](optimizers/grid.py#L29))
+**⑥-1 후보 생성** — `make_grid` ([optimizers/grid.py:28](optimizers/grid.py#L28))
 
 ```
 U.shape = (93240, 3)
@@ -817,7 +817,7 @@ U.shape = (93240, 3)
 
 시간 축이 가장 안쪽이라 0.5 hr씩 먼저 바뀌고, 그다음 온도, 마지막에 황산이 바뀐다 (`meshgrid(indexing="ij")`).
 
-**⑥-2 평가** — `problem.evaluate` ([problem.py:159](problem.py#L159)), 격자 실행 전체 약 0.12초
+**⑥-2 평가** — `problem.evaluate` ([problem.py:267](problem.py#L267)), 격자 실행 전체 약 0.12초
 
 모델은 **딱 한 번** 호출되어 93,240행의 예측을 돌려준다.
 
@@ -856,7 +856,7 @@ U.shape = (93240, 3)
 > 그중 가장 싼 조건은 **820 L** · 95 ℃ · 7.5 hr였다. 이 조건은 평균이 Ni 95.96 · Co 90.06이라 "달성"처럼 보이지만,
 > 판정값은 Ni 93.88 · Co **87.71**로 목표에 한참 못 미친다. 확률 제약이 이 "아슬아슬한 평균"을 걸러 낸다.
 
-**⑥-3 1등 고르기** — `select_best` → `rank_feasible` ([optimizers/base.py:38](optimizers/base.py#L38))
+**⑥-3 1등 고르기** — `select_best` → `rank_feasible` ([optimizers/base.py:50](optimizers/base.py#L50))
 
 feasible 267개를 `cost → uncertainty → domain_distance → temp_c → time_hr` 순으로 정렬한 상위 6개:
 
@@ -871,15 +871,15 @@ feasible 267개를 `cost → uncertainty → domain_distance → temp_c → time
 
 읽는 법:
 
-- 1등의 **Co 판정값이 90.001**이다. 목표 경계에 딱 붙어 있다. 비용 최소해는 "목표를 겨우 넘기는 지점"에 놓이기 때문이다. 신뢰도 등급에서 "목표 여유"를 쓰지 않는 이유가 이것이다 ([recommend.py:199-200](recommend.py#L199-L200)).
+- 1등의 **Co 판정값이 90.001**이다. 목표 경계에 딱 붙어 있다. 비용 최소해는 "목표를 겨우 넘기는 지점"에 놓이기 때문이다. 신뢰도 등급에서 "목표 여유"를 쓰지 않는 이유가 이것이다 ([recommend.py:326-327](recommend.py#L326-L327)).
 - 3위와 4위는 황산이 1260 L로 같다. σ가 상수라 불확실성도 같으므로 다음 기준인 **거리**에서 갈린다. 0.464 < 0.494이므로 94 ℃가 앞선다. 데이터에 더 가까운 쪽을 우선한 것이다.
 - **왜 8시간이 아니라 7시간인가?** 같은 1240 L · 95 ℃에서 8시간으로 하면 Co 판정값은 90.40으로 더 좋다. 하지만 거리가 0.821로 임계값 0.534를 넘어서 `domain` 제약에서 탈락한다. **95 ℃ · 8시간 · 고산 구석은 과거 실험이 없는 영역**이라는 뜻이다.
 
-**⑦ 반올림·재검증** — `_snap_and_verify` ([recommend.py:164](recommend.py#L164))
+**⑦ 반올림·재검증** — `_snap_and_verify` ([recommend.py:276](recommend.py#L276))
 
 상위 50개를 현장 단위로 반올림하지만, Grid 후보는 이미 격자 위라 값이 바뀌지 않는다. 재평가 후에도 1등이 그대로 feasible → **`status = "ok"`**.
 
-**⑧ 근거 계산** — [recommend.py:129-146](recommend.py#L129-L146)
+**⑧ 근거 계산** — [recommend.py:173-203](recommend.py#L173-L203)
 
 | 항목 | 계산 | 결과 |
 |---|---|---|
@@ -899,7 +899,7 @@ feasible 267개를 `cost → uncertainty → domain_distance → temp_c → time
 [추천 레시피]  배치 TEST-A
   목표 Ni ≥ 95% · Co ≥ 90%
   황산 1240 L (12.40 L/kg) · 95 ℃ · 7 시간
-  예상 Ni 98.3% (90% 구간 95.6~100.0) · Co 92.4% (89.3~95.4)
+  예상 Ni 98.3% (μ ± 1.645σ 범위 95.6~100.0) · Co 92.4% (89.3~95.4)
   신뢰도: 보통 — 유사 과거 배치 2건
   ※ 개발·검증용 모델(mock_analytic) 결과 — 실제 추천 수치가 아님
 ```
@@ -936,7 +936,7 @@ feasible 267개를 `cost → uncertainty → domain_distance → temp_c → time
 | ⑥ `feasible` | 267 | **0** |
 | ⑦ `_snap_and_verify` | 1240 L · 95 ℃ · 7 hr | **None** → `select_closest`로 |
 
-`select_closest` ([optimizers/base.py:50](optimizers/base.py#L50))는 `hard_ok` 68,461개 중에서 **부족분 합**이 가장 작은 조건을 고른다.
+`select_closest` ([optimizers/base.py:62](optimizers/base.py#L62))는 `hard_ok` 68,461개 중에서 **부족분 합**이 가장 작은 조건을 고른다.
 
 ```
 1470 L · 93 ℃ · 7 hr   Ni 판정 83.13 (부족 11.87%p)   Co 판정 72.21 (부족 17.79%p)   합 29.66
@@ -951,12 +951,12 @@ feasible 267개를 `cost → uncertainty → domain_distance → temp_c → time
   목표 Ni ≥ 95% · Co ≥ 90%
   가장 근접한 조건:
   황산 1470 L (9.80 L/kg) · 93 ℃ · 7 시간
-  예상 Ni 85.2% (90% 구간 82.5~87.9) · Co 74.6% (71.5~77.6)
+  예상 Ni 85.2% (μ ± 1.645σ 범위 82.5~87.9) · Co 74.6% (71.5~77.6)
   허용 범위 안에서는 목표 달성이 어렵습니다. 가장 근접한 조건의 예상 회수율은 Ni 85.2% / Co 74.6% 입니다
   (부족분 Ni 11.9%p, Co 17.8%p, 확률 제약 기준). 불순물 합 16.0% — 저불순물 원료와의 블렌딩을 검토하세요.
 ```
 
-`confidence = "low"`는 `ok`가 아니면 무조건 low이기 때문이다 ([recommend.py:202-203](recommend.py#L202-L203)). 블렌딩 안내는 불순물 합 16% > 6%라서 붙었다 ([recommend.py:222](recommend.py#L222)).
+`confidence = "low"`는 `ok`가 아니면 무조건 low이기 때문이다 ([recommend.py:330-331](recommend.py#L330-L331)). 블렌딩 안내는 불순물 합 16% > 6%라서 붙었다 ([recommend.py:482](recommend.py#L482)).
 
 **(나) 극단 원료 — `out_of_domain`으로 끝나는 경우**
 
@@ -1010,12 +1010,12 @@ message: "원료 성분이 과거 데이터와 많이 달라 예측을 신뢰할
 | [17-20](config.yaml#L17-L20) | `uncertainty` | `use_chance_constraint: true`, `chance_z: 1.28`, `interval_z: 1.645` | 2.5절의 두 z값. 확률 제약을 끄면 z = 0 → 평균 기준 판정 |
 | [24-27](config.yaml#L24-L27) | `decision_variables` | `{min, max, unit, coarse_step}` × 3 | 박스 범위는 데이터 사전 정상 범위. `unit`은 현장 조작 단위(기본 Grid 간격), `coarse_step`은 비교용 성긴 격자 |
 | [31-32](config.yaml#L31-L32) | `ratio_constraints.acid_per_feed` | 2.35 ~ 16.16 L/kg | 원본 418행의 1~99 백분위 (`analysis/facts.py` 2절). 관측된 적 없는 산/원료 비율 차단 |
-| [35-36](config.yaml#L35-L36) | `cost.weights` | acid 1.0, temp 0, time 0 | 비용 = Σ 가중치 × 변수. 온도·시간 가중치를 주면 "95 ℃·8 hr 고착" 문제를 완화할 수 있다 |
-| [39](config.yaml#L39) | `tie_break` | `[cost, uncertainty, domain_distance, temp_c, time_hr]` | 2.4절 동점 처리 순서 |
-| [41-49](config.yaml#L41-L49) | `domain` | `k: 5`, `percentile: 85`, `feed_percentile: 99`, `columns: [acid_l, temp_c, time_hr]` | 적용 범위 판정기 설정. process 판정기는 **결정 변수 3축만**, feed 판정기는 원료 8축 (4.5절 참고) |
-| [54-56](config.yaml#L54-L56) | `confidence` | high ≥ 5건, medium ≥ 2건 | 신뢰도 등급 임계값 (유사 과거 배치 수) |
-| [58-59](config.yaml#L58-L59) | `features.type` | `identity` | `p2`로 바꾸면 `module1_preprocessing.features.add_features` 사용 |
-| [61-76](config.yaml#L61-L76) | `predictor` | `type: real`, `path: artifacts/recovery_model.joblib` | **실제 모델 연결은 이 한 줄로 전환**. `mock` 블록은 개발용 해석 모델 상수 (RMSE Ni 1.62 / Co 1.84) |
+| [36-37](config.yaml#L36-L37) | `cost.weights` | acid 1.0, temp 0, time 0 | 비용 = Σ 가중치 × 변수. 온도·시간 가중치를 주면 "95 ℃·8 hr 고착" 문제를 완화할 수 있다 |
+| [92](config.yaml#L92) | `tie_break` | `[cost, uncertainty, domain_distance, temp_c, time_hr]` | 2.4절 동점 처리 순서 |
+| [94-102](config.yaml#L94-L102) | `domain` | `k: 5`, `percentile: 85`, `feed_percentile: 99`, `columns: [acid_l, temp_c, time_hr]` | 적용 범위 판정기 설정. process 판정기는 **결정 변수 3축만**, feed 판정기는 원료 8축 (4.5절 참고) |
+| [121-123](config.yaml#L121-L123) | `confidence` | high ≥ 5건, medium ≥ 2건 | 신뢰도 등급 임계값 (유사 과거 배치 수) |
+| [125-126](config.yaml#L125-L126) | `features.type` | `identity` | `p2`로 바꾸면 `module1_preprocessing.features.add_features` 사용 |
+| [128-143](config.yaml#L128-L143) | `predictor` | `type: real`, `path: artifacts/recovery_model.joblib` | **실제 모델 연결은 이 한 줄로 전환**. `mock` 블록은 개발용 해석 모델 상수 (RMSE Ni 1.62 / Co 1.84) |
 
 ---
 
@@ -1046,11 +1046,11 @@ message: "원료 성분이 과거 데이터와 많이 달라 예측을 신뢰할
 |---|---|---|
 | [16](constraints.py#L16) | `ConstraintResult = tuple[pd.Series, pd.Series]` | 반환 타입 별칭 |
 | [19](constraints.py#L19) | `EPS = 1e-9` | `400 + 10·i` 같은 부동소수점 격자값이 경계(예: 1500.0000000002)에서 탈락하지 않게 하는 허용 오차 |
-| [22-33](constraints.py#L22-L33) | `bounded(values, lo, hi)` | **모든 제약의 기본 블록.** 위반량 = `max(0, lo − v) + max(0, v − hi)`. `None`인 쪽은 검사 생략(→ 하한만 있는 목표 제약에 재사용). [32](constraints.py#L32): EPS 이하 위반은 0으로 눌러서 경계 포함(≤)을 보장. [33](constraints.py#L33): `violation == 0`이 곧 만족 여부 → 두 값이 항상 일관된다 |
-| [36-38](constraints.py#L36-L38) | `box(df, var, lo, hi)` | 결정 변수 상·하한 = `bounded(df[var], lo, hi)` |
-| [41-45](constraints.py#L41-L45) | `ratio(df, col, lo, hi)` | 비율 제약 (`acid_per_feed`). 의미 구분용 래퍼 |
-| [48-50](constraints.py#L48-L50) | `target(df, judged_col, minimum)` | 목표 회수율. `judged_col`에 `ni_judged`(= μ − zσ)를 넘기므로 **확률 제약이 이 함수 하나로 처리**된다 |
-| [53-66](constraints.py#L53-L66) | `round_to_unit(U, variables)` | 연속 알고리즘(Optuna 등) 결과를 현장 단위로 맞춘다. [63](constraints.py#L63): 격자 원점을 `min`으로 두고 `min + round((v − min)/unit)·unit`. [64](constraints.py#L64): 박스 안에 들어가는 **격자 위 최댓값**(`max`가 단위로 나눠떨어지지 않는 경우 대비). [65](constraints.py#L65): `clip` 후 `round(…, 6)`로 부동소수점 꼬리 제거 |
+| [22-35](constraints.py#L22-L35) | `bounded(values, lo, hi)` | **모든 제약의 기본 블록.** 위반량 = `max(0, lo − v) + max(0, v − hi)`. `None`인 쪽은 검사 생략(→ 하한만 있는 목표 제약에 재사용). [32](constraints.py#L32): EPS 이하 위반은 0으로 눌러서 경계 포함(≤)을 보장. [35](constraints.py#L35): `violation == 0`이 곧 만족 여부 → 두 값이 항상 일관된다 |
+| [38-40](constraints.py#L38-L40) | `box(df, var, lo, hi)` | 결정 변수 상·하한 = `bounded(df[var], lo, hi)` |
+| [43-47](constraints.py#L43-L47) | `ratio(df, col, lo, hi)` | 비율 제약 (`acid_per_feed`). 의미 구분용 래퍼 |
+| [50-52](constraints.py#L50-L52) | `target(df, judged_col, minimum)` | 목표 회수율. `judged_col`에 `ni_judged`(= μ − zσ)를 넘기므로 **확률 제약이 이 함수 하나로 처리**된다 |
+| [55-68](constraints.py#L55-L68) | `round_to_unit(U, variables)` | 연속 알고리즘(Optuna 등) 결과를 현장 단위로 맞춘다. [65](constraints.py#L65): 격자 원점을 `min`으로 두고 `min + round((v − min)/unit)·unit`. [66](constraints.py#L66): 박스 안에 들어가는 **격자 위 최댓값**(`max`가 단위로 나눠떨어지지 않는 경우 대비). [67](constraints.py#L67): `clip` 후 `round(…, 6)`로 부동소수점 꼬리 제거 |
 
 #### recommend.py와의 연결
 
@@ -1060,12 +1060,12 @@ constraints.py는 recommend.py와 **두 경로**로 연결된다.
 
 ```
 recommend.py
-  recommend()                                         recommend.py:53
-   └ get_optimizer("grid").run(problem)               recommend.py:111
+  recommend()                                         recommend.py:70
+   └ get_optimizer("grid").run(problem)               recommend.py:142
       └ GridSearch.run()                              optimizers/grid.py:42
-         └ problem.evaluate(U)                        problem.py:159
-            └ problem._constraints(out)               problem.py:202 → 228
-               ├ C.box(out, "acid_l", 400, 1500)      constraints.py:36  ─┐
+         └ problem.evaluate(U)                        problem.py:267
+            └ problem._constraints(out)               problem.py:422 → 228
+               ├ C.box(out, "acid_l", 400, 1500)      constraints.py:38  ─┐
                ├ C.box(out, "temp_c", 40, 95)                              │
                ├ C.box(out, "time_hr", 1, 8)                               │ 모두 내부적으로
                ├ C.ratio(out, "acid_per_feed", 2.35, 16.16)  :41           │ C.bounded() 호출
@@ -1075,16 +1075,16 @@ recommend.py
                   ◂ 각각 (만족 여부, 위반량) 튜플
 ```
 
-problem.py가 `from module3_optimization import constraints as C`로 가져와 쓴다 ([problem.py:22](problem.py#L22)).
+problem.py가 `from module3_optimization import constraints as C`로 가져와 쓴다 ([problem.py:27](problem.py#L27)).
 recommend.py는 constraints.py의 제약 함수를 직접 부르지 않는다.
 
 **경로 B — recommend.py의 직접 import (반올림 하나뿐).**
 
 ```python
-# recommend.py:30
+# recommend.py:41
 from module3_optimization.constraints import round_to_unit
 
-# recommend.py:169  (_snap_and_verify 안)
+# recommend.py:285  (_snap_and_verify 안)
 snapped = round_to_unit(ranked[list(DECISION_VARS)], problem.variables)
 ```
 
@@ -1104,7 +1104,7 @@ constraints.py            problem.evaluate (problem.py:202-209)        누가 �
                                 ├─▶ feasible  = 모든 ok_* 가 True   ──▶ rank_feasible → 추천 (ok)
                                 │                                       recommend._snap_and_verify
                                 ├─▶ hard_ok   = target_* 빼고 True  ──▶ select_closest → infeasible 대체 해
-                                │                                       recommend.py:121
+                                │                                       recommend.py:165
                                 └─▶ violation = 모든 viol_* 의 합   ──▶ 지금은 안 씀 (GA·Optuna 페널티용)
 ```
 
@@ -1170,7 +1170,7 @@ problem.py ──"predict(X) 해줘"──▶ RecoveryModelAdapter
 **그래서 "Problem은 모델 종류를 모른다".** problem.py에서 모델을 부르는 줄은 딱 한 줄이다.
 
 ```python
-# problem.py:171
+# problem.py:288
 pred = self.predictor.predict(X)
 ```
 
@@ -1185,10 +1185,10 @@ pred = self.predictor.predict(X)
 | 라인 | 코드 | 설명 |
 |---|---|---|
 | [21](predictors.py#L21) | `PRED_COLS = ["ni_pred", "co_pred", "ni_std", "co_std"]` | 모든 예측기의 출력 컬럼 |
-| [25-29](predictors.py#L25-L29) | `class Predictor(Protocol)` | `name: str` + `predict(DataFrame) -> DataFrame`. `@runtime_checkable`이라 `isinstance` 검사도 가능. 상속 없이 **모양만 맞으면** 된다 (덕 타이핑) |
-| [32-41](predictors.py#L32-L41) | `_frame(index, ni, co, ni_std, co_std)` | 출력 DataFrame 생성 헬퍼. **입력 index를 그대로 보존**하는 것이 핵심 — `Problem.evaluate`에서 행이 어긋나지 않게 한다 |
+| [36-47](predictors.py#L36-L47) | `class Predictor(Protocol)` | `name: str` + `predict(DataFrame) -> DataFrame`. `@runtime_checkable`이라 `isinstance` 검사도 가능. 상속 없이 **모양만 맞으면** 된다 (덕 타이핑) |
+| [55-64](predictors.py#L55-L64) | `_frame(index, ni, co, ni_std, co_std)` | 출력 DataFrame 생성 헬퍼. **입력 index를 그대로 보존**하는 것이 핵심 — `Problem.evaluate`에서 행이 어긋나지 않게 한다 |
 
-#### `MockAnalyticPredictor` ([44-118](predictors.py#L44-L118)) — 개발·검증용 해석 모델
+#### `MockAnalyticPredictor` ([67-141](predictors.py#L67-L141)) — 개발·검증용 해석 모델
 
 P3 모델이 오기 전에 파이프라인 전체를 완성하고, **알고리즘이 정답을 찾는지 수학적으로 검증**하기 위한 모델.
 
@@ -1200,37 +1200,37 @@ g(x, s) = 1 − exp(−x / s)       ← 포화 함수 (증가하다 둔해짐)
 
 | 라인 | 설명 |
 |---|---|
-| [60-73](predictors.py#L60-L73) | Ni·Co 기본 계수. `analysis/calibrate_mock.py`로 원본 275행에 최소제곱 적합한 값 |
-| [75-93](predictors.py#L75-L93) | 생성자. `{**DEFAULT, **(ni or {})}` 패턴으로 config에서 일부 계수만 바꿀 수 있다 |
-| [95-97](predictors.py#L95-L97) | `_sat(x, scale)` — 포화 함수 `1 − e^(−x/s)` |
-| [99-108](predictors.py#L99-L108) | `_recovery` — 위 식을 벡터 연산으로 계산 후 [108](predictors.py#L108)에서 100%로 자른다 (`cap`) |
-| [110-118](predictors.py#L110-L118) | `predict` — σ는 보정 잔차 RMSE 상수 (`np.full`) |
+| [83-96](predictors.py#L83-L96) | Ni·Co 기본 계수. `analysis/calibrate_mock.py`로 원본 275행에 최소제곱 적합한 값 |
+| [98-116](predictors.py#L98-L116) | 생성자. `{**DEFAULT, **(ni or {})}` 패턴으로 config에서 일부 계수만 바꿀 수 있다 |
+| [119-120](predictors.py#L119-L120) | `_sat(x, scale)` — 포화 함수 `1 − e^(−x/s)` |
+| [122-131](predictors.py#L122-L131) | `_recovery` — 위 식을 벡터 연산으로 계산 후 [131](predictors.py#L131)에서 100%로 자른다 (`cap`) |
+| [133-141](predictors.py#L133-L141) | `predict` — σ는 보정 잔차 RMSE 상수 (`np.full`) |
 
 **왜 이 형태인가**: 결정 변수마다 **단조 비감소**라서, 온도·시간을 고정하면 "목표를 만족하는 최소 황산량"을 **이분 탐색으로 정확히** 구할 수 있다. 이것이 Grid 정답 검증 테스트(4.12)의 기반이다. 처음 시도한 곱셈형(아레니우스 × 포화)은 Ni 최대치가 91.7%에 묶이고 RMSE 4.3%p라 버렸고, 가산형으로 바꿔 RMSE 1.62/1.84%p가 됐다.
 
-#### `RecoveryModelAdapter` ([121-176](predictors.py#L121-L176)) — P3 실제 모델 연결
+#### `RecoveryModelAdapter` ([156-292](predictors.py#L156-L292)) — P3 실제 모델 연결
 
 P3의 `RecoveryModel.predict(X)`는 `ndarray (n, 2)`를 반환한다. **P3 코드는 바꾸지 않고** 이 어댑터로 감싼다.
 
 | 라인 | 설명 |
 |---|---|
-| [127-135](predictors.py#L127-L135) | `model`, 선택적 `std_fn`, 이름(기본 `real:RecoveryModel`) 저장 |
-| [137-139](predictors.py#L137-L139) | `has_std` — σ를 구할 수단이 있는지 |
-| [141-155](predictors.py#L141-L155) | `_mean(X)` — **Module 2의 `predict_batch(mode="optimization")`가 있으면 그것을 쓴다.** `predict_batch`는 같은 예측에 입력 검증(성분 합 100% 초과, 공정값 ≤ 0, 학습 범위 1~99% 밖 등)을 더하고, 걸린 행은 NaN으로 돌려준다. [148-151](predictors.py#L148-L151): import 실패 시 `model.predict`로 폴백. [152-153](predictors.py#L152-L153): `feature_range_` 속성이 없는 모델(테스트 더미 등)도 폴백 |
-| [157-162](predictors.py#L157-L162) | 반환 shape이 `(n, 2)`가 아니면 즉시 `ValueError` — 열 순서·차원 실수를 조기에 잡는다 |
-| [164-169](predictors.py#L164-L169) | σ 탐색 순서: `std_fn` → `model.predict_std` → **0**. P3의 `predict_std`는 `sqrt(잔차 RMSE² + 앙상블 편차²)`로 행별 불확실성을 준다 (학습 데이터에서 멀수록 커짐) |
-| [171-174](predictors.py#L171-L174) | σ shape 검증 |
-| [176](predictors.py#L176) | `_frame`으로 표준 출력 형태로 변환 (index 보존) |
+| [162-170](predictors.py#L162-L170) | `model`, 선택적 `std_fn`, 이름(기본 `real:RecoveryModel`) 저장 |
+| [173-174](predictors.py#L173-L174) | `has_std` — σ를 구할 수단이 있는지 |
+| [217-231](predictors.py#L217-L231) | `_mean(X)` — **Module 2의 `predict_batch(mode="optimization")`가 있으면 그것을 쓴다.** `predict_batch`는 같은 예측에 입력 검증(성분 합 100% 초과, 공정값 ≤ 0, 학습 범위 1~99% 밖 등)을 더하고, 걸린 행은 NaN으로 돌려준다. [224-227](predictors.py#L224-L227): import 실패 시 `model.predict`로 폴백. [228-229](predictors.py#L228-L229): `feature_range_` 속성이 없는 모델(테스트 더미 등)도 폴백 |
+| [285-290](predictors.py#L285-L290) | 반환 shape이 `(n, 2)`가 아니면 즉시 `ValueError` — 열 순서·차원 실수를 조기에 잡는다 |
+| [271-277](predictors.py#L271-L277) | σ 탐색 순서: `std_fn` → `model.predict_std` → **0**. P3의 `predict_std`는 `sqrt(잔차 RMSE² + 앙상블 편차²)`로 행별 불확실성을 준다 (학습 데이터에서 멀수록 커짐) |
+| [278-282](predictors.py#L278-L282) | σ shape 검증 |
+| [288](predictors.py#L288) | `_frame`으로 표준 출력 형태로 변환 (index 보존) |
 
 > σ = 0이면 확률 제약 `μ − 1.28σ ≥ 목표`가 사실상 `μ ≥ 목표`로 약해진다. 그래서 `recommend.grade_confidence`는 σ가 없을 때 신뢰도를 `high`로 주지 않는다.
 
-#### `ProxyRFPredictor` ([179-227](predictors.py#L179-L227)) — 임시 대리 모델
+#### `ProxyRFPredictor` ([295-343](predictors.py#L295-L343)) — 임시 대리 모델
 
 | 라인 | 설명 |
 |---|---|
-| [188-192](predictors.py#L188-L192) | 원료 8 + 공정 3 = 11개 특성 |
-| [205-216](predictors.py#L205-L216) | `fit` — 결측 없는 행만으로 Ni·Co 각각 RandomForest 300 트리 |
-| [218-227](predictors.py#L218-L227) | `predict` — [224](predictors.py#L224): **트리별 예측을 쌓아서** 평균 = μ, 표준편차 = σ. 결과물이 아니라 "트리 모델 특유의 계단 함수·동점 상황"을 미리 점검하는 용도. `artifacts/`에만 저장하고 커밋하지 않는다 |
+| [304-308](predictors.py#L304-L308) | 원료 8 + 공정 3 = 11개 특성 |
+| [321-332](predictors.py#L321-L332) | `fit` — 결측 없는 행만으로 Ni·Co 각각 RandomForest 300 트리 |
+| [334-343](predictors.py#L334-L343) | `predict` — [340](predictors.py#L340): **트리별 예측을 쌓아서** 평균 = μ, 표준편차 = σ. 결과물이 아니라 "트리 모델 특유의 계단 함수·동점 상황"을 미리 점검하는 용도. `artifacts/`에만 저장하고 커밋하지 않는다 |
 
 **RF(랜덤 포레스트)란.** 결정 트리 수백 개의 평균을 내는 예측 모델이다. 결정 트리 하나는 스무고개처럼 질문을 이어 가며 답을 낸다.
 
@@ -1248,9 +1248,9 @@ P3의 `RecoveryModel.predict(X)`는 `ndarray (n, 2)`를 반환한다. **P3 코�
 **현재 상태.** 쓰이지 않는다. P3 실제 모델이 오기 전에 "데이터로 학습한 모델"에서 최적화가 잘 도는지 미리 점검하려고 만든 **임시 대역**(proxy = 대리)이다.
 `config.yaml`은 `predictor.type: real`이고, 로드맵 3단계의 ProxyRF 실험도 하지 않았다. P3의 최종 모델은 RF가 아니라 **Ridge**다.
 
-#### `build_predictor(cfg)` ([230-249](predictors.py#L230-L249)) — 팩토리
+#### `build_predictor(cfg)` ([346-365](predictors.py#L346-L365)) — 팩토리
 
-`predictor.type`에 따라 `mock_analytic` → 생성 / `proxy_rf` → joblib 로드 그대로 / `real` → joblib 로드 후 `RecoveryModelAdapter`로 감싼다. **config 한 줄로 모델을 교체**하는 구조의 실체. [242](predictors.py#L242): `joblib`은 필요할 때만 import.
+`predictor.type`에 따라 `mock_analytic` → 생성 / `proxy_rf` → joblib 로드 그대로 / `real` → joblib 로드 후 `RecoveryModelAdapter`로 감싼다. **config 한 줄로 모델을 교체**하는 구조의 실체. [358](predictors.py#L358): `joblib`은 필요할 때만 import.
 
 ---
 
@@ -1296,14 +1296,14 @@ feed 판정기도 같은 방식인데, 공정 조건 대신 **원료 성분 8개
 
 | 라인 | 코드 | 설명 |
 |---|---|---|
-| [24-34](domain.py#L24-L34) | `DECISION_COLS`, `FEED_COLS` | 판정 축 정의 |
-| [41-58](domain.py#L41-L58) | `fit(X_train, cols, k, percentile)` | [44](domain.py#L44): 해당 컬럼 결측 행 제외. [45-46](domain.py#L45-L46): 행이 k 이하면 오류. [51-52](domain.py#L51-L52): `StandardScaler`로 표준화 — 황산(수백 L)과 시간(수 hr)의 단위 차이를 없앤다. [53](domain.py#L53): **`k + 1`** 이웃 검색기를 만든다 — 과거 배치 자신을 조회하면 첫 이웃이 자기 자신(거리 0)이기 때문. [55-56](domain.py#L55-L56): `dist[:, 1:]`로 **자기 자신을 빼고** 평균. [57](domain.py#L57): 그 분포의 `percentile` 백분위 = 임계값 |
-| [60-66](domain.py#L60-L66) | `_z(X)` | 조회 데이터 표준화. NaN이 있으면 조용히 틀리지 않고 `ValueError` |
-| [68-71](domain.py#L68-L71) | `distance(X)` | 새 점은 학습 데이터에 없으므로 `n_neighbors=self.k`로 k개 평균 |
-| [73-74](domain.py#L73-L74) | `in_domain(X)` | `distance ≤ threshold` |
-| [76-81](domain.py#L76-L81) | `similar_count(X, radius)` | 반경(기본 = 임계값) 안의 학습 배치 수 → 레시피 카드의 "유사 과거 배치 N건"과 신뢰도 등급에 쓰인다 |
-| [84-95](domain.py#L84-L95) | `load_training_data(cfg)` | `domain.source`에 따라 원본 최소 정리본 또는 P1 정제 CSV |
-| [98-111](domain.py#L98-L111) | `build_domains(cfg, train)` | **판정기 두 개**를 만든다 |
+| [29-41](domain.py#L29-L41) | `DECISION_COLS`, `FEED_COLS` | 판정 축 정의 |
+| [48-65](domain.py#L48-L65) | `fit(X_train, cols, k, percentile)` | [48](domain.py#L48): 해당 컬럼 결측 행 제외. [52-53](domain.py#L52-L53): 행이 k 이하면 오류. [58-59](domain.py#L58-L59): `StandardScaler`로 표준화 — 황산(수백 L)과 시간(수 hr)의 단위 차이를 없앤다. [60](domain.py#L60): **`k + 1`** 이웃 검색기를 만든다 — 과거 배치 자신을 조회하면 첫 이웃이 자기 자신(거리 0)이기 때문. [62-63](domain.py#L62-L63): `dist[:, 1:]`로 **자기 자신을 빼고** 평균. [64](domain.py#L64): 그 분포의 `percentile` 백분위 = 임계값 |
+| [67-73](domain.py#L67-L73) | `_z(X)` | 조회 데이터 표준화. NaN이 있으면 조용히 틀리지 않고 `ValueError` |
+| [75-91](domain.py#L75-L91) | `distance(X)` | 새 점은 학습 데이터에 없으므로 `n_neighbors=self.k`로 k개 평균 |
+| [93-94](domain.py#L93-L94) | `in_domain(X)` | `distance ≤ threshold` |
+| [96-101](domain.py#L96-L101) | `similar_count(X, radius)` | 반경(기본 = 임계값) 안의 학습 배치 수 → 레시피 카드의 "유사 과거 배치 N건"과 신뢰도 등급에 쓰인다 |
+| [104-115](domain.py#L104-L115) | `load_training_data(cfg)` | `domain.source`에 따라 원본 최소 정리본 또는 P1 정제 CSV |
+| [118-131](domain.py#L118-L131) | `build_domains(cfg, train)` | **판정기 두 개**를 만든다 |
 
 **판정기 두 개의 역할 분담**
 
@@ -1322,7 +1322,7 @@ feed 판정기도 같은 방식인데, 공정 조건 대신 **원료 성분 8개
 
 추천 성공 건수는 줄었지만, 줄어든 건 **근거 없는 외삽 추천**이었다.
 
-> 참고: [domain.py:8](domain.py#L8) docstring의 "process: 결정 변수 + 원료"는 변경 전 설명이다. 실제 동작은 `config.yaml`의 `domain.columns`(결정 변수 3축)를 따른다. `columns`가 null일 때만 11축 기본값([104](domain.py#L104))이 쓰인다.
+> 참고: [domain.py:8](domain.py#L8) docstring의 "process: 결정 변수 + 원료"는 변경 전 설명이다. 실제 동작은 `config.yaml`의 `domain.columns`(결정 변수 3축)를 따른다. `columns`가 null일 때만 11축 기본값([124](domain.py#L124))이 쓰인다.
 
 ---
 
@@ -1373,7 +1373,7 @@ message       안내문
 **"P5로 넘어가는 출력 스키마"**는 이 양식이 P5(API · 3D 데모)와 **약속한 형식**이라는 뜻이다. 스키마(schema)는 데이터의 칸 구성을 말한다.
 `Recipe.to_dict()` / `to_json()`으로 바꾸면 P5가 그대로 받아 쓴다. 칸 이름이 바뀌면 P5 코드가 깨지므로 고정해 둔다.
 
-#### 상수 ([29-47](problem.py#L29-L47)) — 이름표 모음
+#### 상수 ([41-66](problem.py#L41-L66)) — 이름표 모음
 
 코드 여기저기에 같은 글자를 반복해 쓰지 않도록 한곳에 모아 둔 **이름 붙인 고정값**이다.
 
@@ -1402,7 +1402,7 @@ SCHEMA_VERSION = "1.0"                  # 답안지 양식의 버전 번호
 | `SCHEMA_VERSION` | 답안지 양식 버전 | JSON 맨 앞에 붙음. 칸 구성이 바뀌면 "2.0"으로 올려 P5가 알아챌 수 있게 한다 |
 
 상태를 `"ok"`처럼 문자열로 직접 쓰지 않고 상수로 둔 이유: 오타(`"Ok"`, `"infeasable"`)가 조용히 틀리는 대신 바로 오류가 나게 하기 위해서다.
-`Recipe`는 이 세 가지 외의 상태가 들어오면 거절한다 ([273-275](problem.py#L273-L275)).
+`Recipe`는 이 세 가지 외의 상태가 들어오면 거절한다 ([533-535](problem.py#L533-L535)).
 
 > **한 줄로:** problem.py는 **문제지(`Problem`, 채점 기능 포함)**와 **답안지 양식(`Recipe`)**을 정의하는 파일이고,
 > 맨 위 상수들은 둘이 공통으로 쓰는 **이름표 모음**이다.
@@ -1413,7 +1413,7 @@ Module 3의 목적은 "목표를 넘기면서 가장 경제적인 조건 찾기"
 후보 하나가 받는 검사는 모두 `evaluate()` 안에서 한꺼번에 일어난다.
 
 ```
-evaluate(후보들)                                         problem.py:159
+evaluate(후보들)                                         problem.py:267
   ├ 예측        Module 2 모델로 회수율 μ, σ               :171   ← predictors.py
   ├ 판정값      μ − 1.28σ, 목표까지 부족분                 :184-197
   ├ 거리        과거 실험과의 거리                         :200   ← domain.py
@@ -1430,12 +1430,12 @@ evaluate(후보들)                                         problem.py:159
 
 | 검사 | 내용 | 실제 계산 담당 | problem.py가 하는 일 | 위치 |
 |---|---|---|---|---|
-| ① 범위 | 설비 범위(박스) · 원료당 황산 비율 안인가 | constraints.py `box`, `ratio` | 범위 값을 config에서 꺼내 넘기고 결과를 `ok_box_*`, `ok_ratio_*` 열로 저장 | [228-238](problem.py#L228-L238) |
-| ② 거리 | 과거 실험 근처인가 | domain.py `distance` + constraints.py `bounded` | 거리를 받아 `domain_distance` 열로 저장, 임계값과 비교해 `ok_domain` | [199-200](problem.py#L199-L200), [240-243](problem.py#L240-L243) |
-| ③ Ni 목표 | Ni 예측 − 1.28σ ≥ 95 인가 | predictors.py (Module 2 예측) + constraints.py `target` | 예측을 받아 **판정값 μ − zσ를 직접 계산**하고 목표와 비교 | [171](problem.py#L171), [184-190](problem.py#L184-L190), [245-247](problem.py#L245-L247) |
-| ④ Co 목표 | Co 예측 − 1.28σ ≥ 90 인가 | 위와 같음 | 위와 같음 | [248-250](problem.py#L248-L250) |
+| ① 범위 | 설비 범위(박스) · 원료당 황산 비율 안인가 | constraints.py `box`, `ratio` | 범위 값을 config에서 꺼내 넘기고 결과를 `ok_box_*`, `ok_ratio_*` 열로 저장 | [462-481](problem.py#L462-L481) |
+| ② 거리 | 과거 실험 근처인가 | domain.py `distance` + constraints.py `bounded` | 거리를 받아 `domain_distance` 열로 저장, 임계값과 비교해 `ok_domain` | [417-420](problem.py#L417-L420), [483-496](problem.py#L483-L496) |
+| ③ Ni 목표 | Ni 예측 − 1.28σ ≥ 95 인가 | predictors.py (Module 2 예측) + constraints.py `target` | 예측을 받아 **판정값 μ − zσ를 직접 계산**하고 목표와 비교 | [288](problem.py#L288), [406-408](problem.py#L406-L408), [498-500](problem.py#L498-L500) |
+| ④ Co 목표 | Co 예측 − 1.28σ ≥ 90 인가 | 위와 같음 | 위와 같음 | [501-503](problem.py#L501-L503) |
 
-검사 결과를 모아서 내리는 **최종 판정** ([202-210](problem.py#L202-L210)):
+검사 결과를 모아서 내리는 **최종 판정** ([422-432](problem.py#L422-L432)):
 
 ```
 hard_ok   = ① · ② 통과                → 목표는 못 맞춰도 "써도 되는 조건" (infeasible 대체 해 후보)
@@ -1463,65 +1463,65 @@ problem.py   ◀───┼─ domain.py ────── 거리 ────
                                      recommend.py ◀────────   ok / infeasible 결정
 ```
 
-#### `InputError` ([50-61](problem.py#L50-L61))
+#### `InputError` ([69-80](problem.py#L69-L80))
 
 `ValueError`를 상속하고 `missing`, `invalid` 목록을 담는다. API(P5)에서 **HTTP 422로 매핑**해 어떤 필드가 잘못됐는지 그대로 돌려줄 수 있게 했다.
 
-#### `validate_feed(feed)` ([64-99](problem.py#L64-L99))
+#### `validate_feed(feed)` ([83-133](problem.py#L83-L133))
 
 | 라인 | 설명 |
 |---|---|
-| [66](problem.py#L66) | 필수 8키 중 `None`/없음 → `missing` |
-| [69-80](problem.py#L69-L80) | `float()` 변환 실패 또는 `NaN/inf` → `invalid`. 숫자 문자열 `"24"`는 허용 |
-| [82-90](problem.py#L82-L90) | 하나라도 있으면 사유를 모아 `InputError` |
-| [91-94](problem.py#L91-L94) | `feed_kg ≤ 0`이면 거절 — `acid_per_feed` 계산에서 0으로 나누는 것을 막는다 |
-| [96-98](problem.py#L96-L98) | `batch_id`, `grade`는 선택 키로 통과 |
+| [85](problem.py#L85) | 필수 8키 중 `None`/없음 → `missing` |
+| [88-99](problem.py#L88-L99) | `float()` 변환 실패 또는 `NaN/inf` → `invalid`. 숫자 문자열 `"24"`는 허용 |
+| [101-109](problem.py#L101-L109) | 하나라도 있으면 사유를 모아 `InputError` |
+| [110-113](problem.py#L110-L113) | `feed_kg ≤ 0`이면 거절 — `acid_per_feed` 계산에서 0으로 나누는 것을 막는다 |
+| [130-132](problem.py#L130-L132) | `batch_id`, `grade`는 선택 키로 통과 |
 
 **결측을 대치하지 않는 이유**: 대치는 P1의 영역이고, 추천은 "이 원료에 이 레시피"라는 현장 지시라서 임의로 채운 성분 위에 추천을 내면 근거가 왜곡된다.
 
-#### 특성 함수 ([102-115](problem.py#L102-L115))
+#### 특성 함수 ([193-206](problem.py#L193-L206))
 
 `identity_features`는 P2가 오기 전 자리 표시. `build_feature_fn(cfg)`가 `features.type: p2`일 때 `module1_preprocessing.features.add_features`를 쓴다. 조건: **순수 함수여야 하고, 결정 변수만 바꿔 넣어도 파생 변수를 다시 계산해야** 한다.
 
-#### `Problem` ([118-251](problem.py#L118-L251))
+#### `Problem` ([210-504](problem.py#L210-L504))
 
 | 라인 | 설명 |
 |---|---|
-| [119-125](problem.py#L119-L125) | 필드: `feed`, `cfg`, `predictor`, `feature_fn`, `domain`(process 판정기), `target` |
-| [127-129](problem.py#L127-L129) | `__post_init__` — 생성 즉시 원료 검증, 목표는 `{**기본, **부분}`으로 **주어진 키만 덮어쓴다** |
-| [131-147](problem.py#L131-L147) | `from_config` — config로 예측기·특성 함수를 조립하는 편의 생성자 |
-| [149-155](problem.py#L149-L155) | `variables`(결정 변수 스펙), `model_version` |
+| [210-216](problem.py#L210-L216) | 필드: `feed`, `cfg`, `predictor`, `feature_fn`, `domain`(process 판정기), `target` |
+| [218-220](problem.py#L218-L220) | `__post_init__` — 생성 즉시 원료 검증, 목표는 `{**기본, **부분}`으로 **주어진 키만 덮어쓴다** |
+| [223-238](problem.py#L223-L238) | `from_config` — config로 예측기·특성 함수를 조립하는 편의 생성자 |
+| [241-242](problem.py#L241-L242) | `variables`(결정 변수 스펙), `model_version` |
 
-**`evaluate(U)` ([159-211](problem.py#L159-L211)) — 모든 알고리즘이 부르는 유일한 함수**
+**`evaluate(U)` ([267-292](problem.py#L267-L292)) — 모든 알고리즘이 부르는 유일한 함수**
 
 | 라인 | 단계 | 설명 |
 |---|---|---|
-| [165-168](problem.py#L165-L168) | 입력 정리 | 결정 변수 컬럼 확인 후 그 3개만 float로 |
-| [170](problem.py#L170) | 원료 결합 + 특성 | `_attach_feed`로 모든 행에 같은 원료를 붙이고 `feature_fn` 적용 |
-| [171](problem.py#L171) | **예측 1회** | 9.3만 행이어도 `predict`는 한 번만 호출 (배치 예측) → 빠르다 |
-| [172-175](problem.py#L172-L175) | 행 수 검증 | |
-| [176-178](problem.py#L176-L178) | **index 재정렬** | P2 `add_features`가 index를 초기화해도 위치 기준으로 U의 index를 다시 씌운다. 이게 없으면 `concat`에서 예측이 엉뚱한 행에 붙는다 (전용 테스트 있음) |
-| [180-182](problem.py#L180-L182) | 파생 | `acid_per_feed`, `uncertainty = σ_Ni + σ_Co` (동점 처리 2순위) |
-| [184-188](problem.py#L184-L188) | z 결정 | 확률 제약이 켜져 있으면 `chance_z`(1.28), 아니면 0 |
-| [189-190](problem.py#L189-L190) | **판정값** | `ni_judged = μ_Ni − z·σ_Ni`, `co_judged` 동일 |
-| [191-197](problem.py#L191-L197) | 부족분 | `max(0, 목표 − 판정값)`, 합계 `shortfall_total` (infeasible 대체 해 선택용) |
-| [199-200](problem.py#L199-L200) | 적용 범위 거리 | process 판정기가 있으면 `domain_distance` |
-| [202-209](problem.py#L202-L209) | 제약 집계 | 제약마다 `ok_<이름>`, `viol_<이름>` 컬럼. **`hard_ok`** = 목표(`target_*`) 이외 제약 모두 만족, **`feasible`** = 전부 만족, **`violation`** = 위반량 합 (GA/Optuna 페널티용) |
-| [210](problem.py#L210) | 비용 | |
+| [278-281](problem.py#L278-L281) | 입력 정리 | 결정 변수 컬럼 확인 후 그 3개만 float로 |
+| [283](problem.py#L283) | 원료 결합 + 특성 | `_attach_feed`로 모든 행에 같은 원료를 붙이고 `feature_fn` 적용 |
+| [288](problem.py#L288) | **예측 1회** | 9.3만 행이어도 `predict`는 한 번만 호출 (배치 예측) → 빠르다 |
+| [296-299](problem.py#L296-L299) | 행 수 검증 | |
+| [289-291](problem.py#L289-L291) | **index 재정렬** | P2 `add_features`가 index를 초기화해도 위치 기준으로 U의 index를 다시 씌운다. 이게 없으면 `concat`에서 예측이 엉뚱한 행에 붙는다 (전용 테스트 있음) |
+| [397-404](problem.py#L397-L404) | 파생 | `acid_per_feed`, `uncertainty = σ_Ni + σ_Co` (동점 처리 2순위) |
+| [406-408](problem.py#L406-L408) | z 결정 | 확률 제약이 켜져 있으면 `chance_z`(1.28), 아니면 0 |
+| [407-408](problem.py#L407-L408) | **판정값** | `ni_judged = μ_Ni − z·σ_Ni`, `co_judged` 동일 |
+| [409-415](problem.py#L409-L415) | 부족분 | `max(0, 목표 − 판정값)`, 합계 `shortfall_total` (infeasible 대체 해 선택용) |
+| [417-420](problem.py#L417-L420) | 적용 범위 거리 | process 판정기가 있으면 `domain_distance` |
+| [422-429](problem.py#L422-L429) | 제약 집계 | 제약마다 `ok_<이름>`, `viol_<이름>` 컬럼. **`hard_ok`** = 목표(`target_*`) 이외 제약 모두 만족, **`feasible`** = 전부 만족, **`violation`** = 위반량 합 (GA/Optuna 페널티용) |
+| [432](problem.py#L432) | 비용 | |
 
 `hard_ok`와 `feasible`을 나눈 이유: 목표를 못 맞출 때도 **박스·비율·적용 범위는 반드시 지킨** 대체 해를 내기 위해서다 (`select_closest`가 `hard_ok`만 본다).
 
 | 라인 | 함수 | 설명 |
 |---|---|---|
-| [213-219](problem.py#L213-L219) | `cost(df)` | `Σ weight × 변수`, 가중치 0인 변수는 건너뜀 |
-| [221-226](problem.py#L221-L226) | `_attach_feed(U)` | 원료 값을 컬럼으로 브로드캐스트. `batch_id`(문자열)는 모델 입력에서 제외, `grade`는 유지(P3 `predict_batch`가 성분 결측 처리에 사용) |
-| [228-251](problem.py#L228-L251) | `_constraints(out)` | 제약 목록 조립: 결정 변수별 `box_*` → `ratio_*`(min/max 중 하나라도 있을 때만) → `domain`(판정기 있을 때, 상한만) → `target_ni`, `target_co`(판정값 기준 하한) |
+| [435-453](problem.py#L435-L453) | `cost(df)` | `Σ weight × 변수`, 가중치 0인 변수는 건너뜀 |
+| [455-460](problem.py#L455-L460) | `_attach_feed(U)` | 원료 값을 컬럼으로 브로드캐스트. `batch_id`(문자열)는 모델 입력에서 제외, `grade`는 유지(P3 `predict_batch`가 성분 결측 처리에 사용) |
+| [462-504](problem.py#L462-L504) | `_constraints(out)` | 제약 목록 조립: 결정 변수별 `box_*` → `ratio_*`(min/max 중 하나라도 있을 때만) → `domain`(판정기 있을 때, 상한만) → `target_ni`, `target_co`(판정값 기준 하한) |
 
-#### `Recipe` ([257-294](problem.py#L257-L294)) — 출력 스키마
+#### `Recipe` ([511-556](problem.py#L511-L556)) — 출력 스키마
 
 | 필드 | 의미 |
 |---|---|
-| `status` | `ok / infeasible / out_of_domain` — [273-275](problem.py#L273-L275)에서 그 외 값은 거절 |
+| `status` | `ok / infeasible / out_of_domain` — [533-535](problem.py#L533-L535)에서 그 외 값은 거절 |
 | `target` | 실제로 쓴 목표 |
 | `recipe` | `{acid_l, temp_c, time_hr, acid_per_feed}` |
 | `prediction` | `{ni: {mean, low, high}, co: {...}}` (90% 구간) |
@@ -1531,7 +1531,7 @@ problem.py   ◀───┼─ domain.py ────── 거리 ────
 | `message` | 한국어 안내문 |
 | `meta` | 알고리즘, 평가 횟수, 소요 시간, 모델 버전, config 해시, 생성 시각 |
 
-`to_dict()`가 키 순서를 고정하고([277-291](problem.py#L277-L291)), `to_json()`은 `ensure_ascii=False`로 한글을 그대로 낸다. 이것이 P5 API와의 **계약**이다.
+`to_dict()`가 키 순서를 고정하고([537-553](problem.py#L537-L553)), `to_json()`은 `ensure_ascii=False`로 한글을 그대로 낸다. 이것이 P5 API와의 **계약**이다.
 
 ---
 
@@ -1564,7 +1564,7 @@ optimizers/                                problem.py
 
 #### [optimizers/base.py](optimizers/base.py) — 공통 규칙
 
-**① `OptResult` — 결과를 담는 상자** ([17-27](optimizers/base.py#L17-L27))
+**① `OptResult` — 결과를 담는 상자** ([27-39](optimizers/base.py#L27-L39))
 
 ```python
 @dataclass
@@ -1583,14 +1583,14 @@ class OptResult:
 
 - 어떤 알고리즘이든 결과를 이 **같은 상자**에 담아 돌려준다. 그래서 recommend.py는 알고리즘 종류를 몰라도 된다.
 - **`history`에 채점한 후보를 전부 남긴다.** 1등만 남기지 않는 이유는 세 가지다.
-  1. 반올림 재검증: recommend.py가 상위 50개를 다시 꺼내 쓴다 ([recommend.py:166](recommend.py#L166)).
-  2. 해가 없을 때 대체 해: `select_closest`가 전체에서 "가장 근접한 조건"을 찾는다 ([recommend.py:121](recommend.py#L121)).
+  1. 반올림 재검증: recommend.py가 상위 50개를 다시 꺼내 쓴다 ([recommend.py:281](recommend.py#L281)).
+  2. 해가 없을 때 대체 해: `select_closest`가 전체에서 "가장 근접한 조건"을 찾는다 ([recommend.py:165](recommend.py#L165)).
   3. 분석·시각화: 등고선, 실행 가능 영역, 알고리즘별 수렴 곡선(`eval_order` 순서로 그린다)을 그릴 때 쓴다.
-- `n_evals`·`algorithm`은 Recipe의 `meta`로 들어가 결과에 기록된다 ([recommend.py:112-113](recommend.py#L112-L113)).
+- `n_evals`·`algorithm`은 Recipe의 `meta`로 들어가 결과에 기록된다 ([recommend.py:143-144](recommend.py#L143-L144)).
 - `exhaustive`가 False 인 알고리즘(무작위 · 베이지안 · 유전 · 성긴 격자)이 해를 찾지 못한 것은 "없다"가 아니라 "못 찾았다"일 수 있다. recommend.py 는 그때 전체 Grid 로 한 번 더 탐색한 뒤에만 `infeasible` 로 답하고, 그 사실을 `meta.fallback` 에 남긴다 (2026-12-04).
 - 참고: recommend.py는 `best`를 직접 쓰지 않고 `history`에서 다시 순위를 매긴다 (`_snap_and_verify`). 연속 알고리즘의 결과는 반올림 후 다시 채점해야 하기 때문이다. `best`는 테스트와 분석에서 "알고리즘이 찾은 원래 1등"을 확인하는 용도다.
 
-**② `Optimizer` — 알고리즘이 지켜야 할 약속** ([30-35](optimizers/base.py#L30-L35))
+**② `Optimizer` — 알고리즘이 지켜야 할 약속** ([42-47](optimizers/base.py#L42-L47))
 
 ```python
 class Optimizer(Protocol):
@@ -1600,9 +1600,9 @@ class Optimizer(Protocol):
 
 - "이름이 있고, `run(problem, budget, seed)`를 부르면 `OptResult`를 돌려준다"는 약속이다. 상속이 아니라 **모양만 맞으면** 된다 (4.4절 `Predictor`와 같은 방식).
 - `budget`: 최대 몇 개를 채점할지 (Random·Optuna·GA용). `seed`: 난수 시드 (같은 seed → 같은 결과).
-- Grid는 둘 다 쓰지 않지만 **같은 모양을 유지**한다. 그래야 recommend.py가 `get_optimizer(algo).run(problem, budget=budget, seed=seed)` 한 줄로 어떤 알고리즘이든 부를 수 있다 ([recommend.py:111](recommend.py#L111)).
+- Grid는 둘 다 쓰지 않지만 **같은 모양을 유지**한다. 그래야 recommend.py가 `get_optimizer(algo).run(problem, budget=budget, seed=seed)` 한 줄로 어떤 알고리즘이든 부를 수 있다 ([recommend.py:142](recommend.py#L142)).
 
-**③ `rank_feasible` — 1등을 가리는 규칙** ([38-42](optimizers/base.py#L38-L42))
+**③ `rank_feasible` — 1등을 가리는 규칙** ([50-54](optimizers/base.py#L50-L54))
 
 ```python
 def rank_feasible(history, tie_break):
@@ -1618,7 +1618,7 @@ def rank_feasible(history, tie_break):
 | ③ | 여러 열 기준으로 오름차순 정렬. 첫 기준이 같으면 다음 기준으로 | 황산 → 불확실성 → 거리 → 온도 → 시간 순으로 "작은 쪽"이 앞 |
 | ③ | `kind="mergesort"` | **안정 정렬**: 모든 기준이 같은 후보끼리는 원래 순서를 유지한다. 같은 입력이면 항상 같은 1등 → 결과 재현 가능 |
 
-예 ([tests/test_grid.py:53-68](tests/test_grid.py#L53-L68)의 테스트 데이터):
+예 ([tests/test_grid.py:62-77](tests/test_grid.py#L62-L77)의 테스트 데이터):
 
 | 행 | feasible | cost | uncertainty | temp_c | 결과 |
 |---|---|---|---|---|---|
@@ -1627,7 +1627,7 @@ def rank_feasible(history, tie_break):
 | 2 | ✅ | 500 | 1.0 | **85** | **1위** — 비용·불확실성 동점, 온도가 가장 낮음 |
 | 3 | ❌ | 100 | 0.0 | 40 | 제외 — 가장 싸지만 검사 불통과 |
 
-**④ `select_best` — 1등 하나 꺼내기** ([45-47](optimizers/base.py#L45-L47))
+**④ `select_best` — 1등 하나 꺼내기** ([57-59](optimizers/base.py#L57-L59))
 
 ```python
 def select_best(history, tie_break):
@@ -1635,7 +1635,7 @@ def select_best(history, tie_break):
     return None if ranked.empty else ranked.iloc[0]    # 통과한 후보가 없으면 None
 ```
 
-**⑤ `select_closest` — 해가 없을 때 "가장 근접한 조건"** ([50-55](optimizers/base.py#L50-L55))
+**⑤ `select_closest` — 해가 없을 때 "가장 근접한 조건"** ([62-67](optimizers/base.py#L62-L67))
 
 ```python
 def select_closest(history):
@@ -1654,7 +1654,7 @@ def select_closest(history):
 
 **목적:** "후보를 어떻게 만드나"를 구현한다. 방법은 **설비 범위 전체를 현장 단위로 빠짐없이 나눈 모든 조합**이다.
 
-**① `axis_values` — 한 변수의 눈금 만들기** ([24-26](optimizers/grid.py#L24-L26))
+**① `axis_values` — 한 변수의 눈금 만들기** ([base.py:73-76](optimizers/base.py#L73-L76) — 탐색형 알고리즘도 쓰게 되어 `optimizers/base.py` 로 옮겼다)
 
 ```python
 def axis_values(spec, step):
@@ -1672,7 +1672,7 @@ def axis_values(spec, step):
 - `np.round(…, 6)`: `1 + 0.5 × 3`이 `2.5000000000001`처럼 꼬리가 붙는 것을 정리한다. 꼬리가 붙으면 "현장 단위 위의 값인가" 판정이나 중복 제거가 어긋날 수 있다.
 - 눈금이 `min`에서 시작하므로 **모든 후보가 자동으로 현장 단위 위에 있다.** 그래서 반올림이 필요 없다.
 
-**② `make_grid` — 세 눈금의 모든 조합** ([29-33](optimizers/grid.py#L29-L33))
+**② `make_grid` — 세 눈금의 모든 조합** ([28-32](optimizers/grid.py#L28-L32))
 
 ```python
 def make_grid(variables, step_key="unit"):
@@ -1698,7 +1698,7 @@ def make_grid(variables, step_key="unit"):
 
 - `step_key`로 눈금 간격을 고른다. `"unit"`(현장 단위, 기본) 또는 `"coarse_step"`(비교 실험용 성긴 격자, 4,140개). 값은 `config.yaml`의 `decision_variables`에서 온다.
 
-**③ `GridSearch.run` — 실행** ([36-58](optimizers/grid.py#L36-L58))
+**③ `GridSearch.run` — 실행** ([35-62](optimizers/grid.py#L35-L62))
 
 ```python
 class GridSearch:
@@ -1757,9 +1757,9 @@ def get_optimizer(name):
 
 | 라인 | 하는 일 |
 |---|---|
-| [11-15](optimizers/__init__.py#L11-L15) | 이름 → 알고리즘을 만드는 함수. `lambda`로 둔 이유: 부를 때마다 **새 객체**를 만들어, 한 번 실행한 상태가 다음 실행에 섞이지 않게 한다 |
-| [18-23](optimizers/__init__.py#L18-L23) | `get_optimizer(name)`: 이름으로 꺼낸다. 모르는 이름이면 **사용 가능한 목록을 함께 보여 주는** 오류 |
-| [3-9](optimizers/__init__.py#L3-L9), [26-34](optimizers/__init__.py#L26-L34) | 바깥에서 `from module3_optimization.optimizers import GridSearch, select_closest`처럼 바로 쓸 수 있게 다시 내보낸다 |
+| [25-31](optimizers/__init__.py#L25-L31) | 이름 → 알고리즘을 만드는 함수. `lambda`로 둔 이유: 부를 때마다 **새 객체**를 만들어, 한 번 실행한 상태가 다음 실행에 섞이지 않게 한다 |
+| [34-39](optimizers/__init__.py#L34-L39) | `get_optimizer(name)`: 이름으로 꺼낸다. 모르는 이름이면 **사용 가능한 목록을 함께 보여 주는** 오류 |
+| [13-22](optimizers/__init__.py#L13-L22), [42-54](optimizers/__init__.py#L42-L54) | 바깥에서 `from module3_optimization.optimizers import GridSearch, select_closest`처럼 바로 쓸 수 있게 다시 내보낸다 |
 
 연결: CLI의 `--algo grid_coarse` → `recommend(algo="grid_coarse")` → `get_optimizer("grid_coarse")` → `GridSearch("coarse_step")`.
 새 알고리즘은 **레지스트리에 한 줄** 추가하면 CLI `--algo`까지 바로 연결된다.
@@ -1767,12 +1767,12 @@ def get_optimizer(name):
 #### 한 장 요약
 
 ```
-recommend.py:111   get_optimizer(algo)                       ← __init__.py: 이름 → 알고리즘
+recommend.py:142   get_optimizer(algo)                       ← __init__.py: 이름 → 알고리즘
                        .run(problem)                         ← grid.py: 후보 93,240개 생성 → evaluate 1회
                            └ select_best(history)            ← base.py: feasible 중 황산 → σ → 거리 → 온도 → 시간
                        ◂ OptResult(history, best, ...)        ← base.py: 공통 결과 상자
-recommend.py:116   _snap_and_verify(problem, history)        ← base.py rank_feasible 로 상위 50개 재검증 → ok
-recommend.py:121   select_closest(history)                   ← base.py: hard_ok 중 부족분 최소 → infeasible
+recommend.py:147   _snap_and_verify(problem, history)        ← base.py rank_feasible 로 상위 50개 재검증 → ok
+recommend.py:165   select_closest(history)                   ← base.py: hard_ok 중 부족분 최소 → infeasible
 ```
 
 ---
@@ -1783,57 +1783,57 @@ recommend.py:121   select_closest(history)                   ← base.py: hard_o
 
 #### 상수
 
-- [49](recommend.py#L49) `SNAP_CANDIDATES = 50` — 반올림 재검증할 상위 후보 수
-- [50](recommend.py#L50) `BLEND_HINT_IMPURITY = 6.0` — 불순물 합이 이보다 크면 블렌딩 안내
+- [63](recommend.py#L63) `SNAP_CANDIDATES = 50` — 반올림 재검증할 상위 후보 수
+- [64](recommend.py#L64) `BLEND_HINT_IMPURITY = 6.0` — 불순물 합이 이보다 크면 블렌딩 안내
 
-#### `recommend(feed, target, algo, cfg, domain, feed_domain, seed, budget)` ([53-161](recommend.py#L53-L161))
+#### `recommend(feed, target, algo, cfg, domain, feed_domain, seed, budget)` ([70-222](recommend.py#L70-L222))
 
 | 라인 | 단계 | 설명 |
 |---|---|---|
-| [64-67](recommend.py#L64-L67) | 준비 | 타이머 시작, 설정 로드, **원료 검증(1단계)**, 목표 병합 |
-| [69-70](recommend.py#L69-L70) | 판정기 | 호출자가 판정기를 안 줬고 `domain.enabled`면 생성. 일괄 처리에서는 밖에서 **한 번만** 만들어 넘긴다 |
-| [72-80](recommend.py#L72-L80) | meta | 예측기 생성, 재현 추적 정보 (`config_hash`, UTC 생성 시각) |
-| [82-86](recommend.py#L82-L86) | `finish()` 클로저 | 어느 분기에서 끝나든 소요 시간·target·batch_id·meta가 **일관되게** 채워진다 |
-| [89-100](recommend.py#L89-L100) | **2단계: 원료 범위 밖** | feed 판정기 거리 > 임계값 → `out_of_domain`. 최적화를 아예 돌리지 않는다. 안내문에 거리/기준과 "성분 재분석 또는 소규모 시험" 권고 |
-| [103-113](recommend.py#L103-L113) | **3단계: 최적화** | `Problem` 생성 → `get_optimizer(algo).run()` |
-| [116-117](recommend.py#L116-L117) | **4단계: 반올림·재검증** | `_snap_and_verify` 결과가 있으면 `ok` |
-| [119-126](recommend.py#L119-L126) | infeasible 분기 | 없으면 `select_closest`. 단, 전체 격자가 아닌 알고리즘이었으면 먼저 Grid 로 다시 탐색한다 (2026-12-04, `meta.fallback`). 그것도 없으면(박스·비율·적용 범위조차 만족하는 점이 없음) recipe 없이 infeasible |
-| [129-133](recommend.py#L129-L133) | **5단계: 근거** | 표시용 z(1.645), process 판정기로 선택된 점의 유사 배치 수, σ 존재 여부 |
-| [135-136](recommend.py#L135-L136) | 레시피 | 정수면 int로 (`_num`), `acid_per_feed`는 소수 2자리 |
-| [137-140](recommend.py#L137-L140) | 예측 구간 | Ni·Co 각각 `_interval` |
-| [141-146](recommend.py#L141-L146) | 부족분 | infeasible일 때만 |
-| [148-161](recommend.py#L148-L161) | **6단계: Recipe** | 신뢰도 등급, 메시지까지 채워 반환 |
+| [90-93](recommend.py#L90-L93) | 준비 | 타이머 시작, 설정 로드, **원료 검증(1단계)**, 목표 병합 |
+| [95-96](recommend.py#L95-L96) | 판정기 | 호출자가 판정기를 안 줬고 `domain.enabled`면 생성. 일괄 처리에서는 밖에서 **한 번만** 만들어 넘긴다 |
+| [98-109](recommend.py#L98-L109) | meta | 예측기 생성, 재현 추적 정보 (`config_hash`, UTC 생성 시각) |
+| [111-115](recommend.py#L111-L115) | `finish()` 클로저 | 어느 분기에서 끝나든 소요 시간·target·batch_id·meta가 **일관되게** 채워진다 |
+| [118-131](recommend.py#L118-L131) | **2단계: 원료 범위 밖** | feed 판정기 거리 > 임계값 → `out_of_domain`. 최적화를 아예 돌리지 않는다. 안내문에 거리/기준과 "성분 재분석 또는 소규모 시험" 권고 |
+| [134-144](recommend.py#L134-L144) | **3단계: 최적화** | `Problem` 생성 → `get_optimizer(algo).run()` |
+| [147-161](recommend.py#L147-L161) | **4단계: 반올림·재검증** | `_snap_and_verify` 결과가 있으면 `ok` |
+| [163-170](recommend.py#L163-L170) | infeasible 분기 | 없으면 `select_closest`. 단, 전체 격자가 아닌 알고리즘이었으면 먼저 Grid 로 다시 탐색한다 (2026-12-04, `meta.fallback`). 그것도 없으면(박스·비율·적용 범위조차 만족하는 점이 없음) recipe 없이 infeasible |
+| [173-178](recommend.py#L173-L178) | **5단계: 근거** | 표시용 z(1.645), process 판정기로 선택된 점의 유사 배치 수, σ 존재 여부 |
+| [192-193](recommend.py#L192-L193) | 레시피 | 정수면 int로 (`_num`), `acid_per_feed`는 소수 2자리 |
+| [194-197](recommend.py#L194-L197) | 예측 구간 | Ni·Co 각각 `_interval` |
+| [198-203](recommend.py#L198-L203) | 부족분 | infeasible일 때만 |
+| [205-222](recommend.py#L205-L222) | **6단계: Recipe** | 신뢰도 등급, 메시지까지 채워 반환 |
 
 #### 보조 함수
 
 | 라인 | 함수 | 설명 |
 |---|---|---|
-| [164-173](recommend.py#L164-L173) | `_snap_and_verify` | 실행 가능 상위 50개를 현장 단위로 반올림 → 중복 제거 → **다시 `evaluate`** → 여전히 실행 가능한 최선. Grid는 이미 격자 위라 첫 후보가 그대로 통과하지만, Optuna/GA 같은 연속 알고리즘이 붙었을 때 **"반올림하니 목표 미달"을 막는 안전망** |
-| [176-183](recommend.py#L176-L183) | `_interval(μ, σ, z)` | `μ ± zσ`를 [0, 100]으로 자른다 (회수율 101% 같은 표시 방지) |
-| [186-188](recommend.py#L186-L188) | `_feature_row` | 선택된 한 점을 판정기 입력 형태로 재구성 (유사 배치 수 계산용) |
-| [191-210](recommend.py#L191-L210) | `grade_confidence` | `ok`가 아니면 `low` / 판정기 없으면 `medium` (근거 부족) / σ 있음 + 유사 ≥ 5 → `high` / 유사 ≥ 2 → `medium` / 나머지 `low`. **목표 여유(margin)는 일부러 안 쓴다** — 비용 최소해는 정의상 목표 경계 위에 있어 여유가 항상 0 근처이고, 안전 여유는 이미 확률 제약(μ − 1.28σ)에 들어 있다 |
-| [213-224](recommend.py#L213-L224) | `_message` | ok: "목표 달성 가능 (확률 제약 기준)". infeasible: 근접 조건의 예상 회수율과 부족분, 불순물 합 > 6%면 **저불순물 원료와 블렌딩** 권고 (C급 원료 대응) |
-| [227-229](recommend.py#L227-L229) | `_num` | `820.0 → 820`, `4.5 → 4.5` |
+| [276-299](recommend.py#L276-L299) | `_snap_and_verify` | 실행 가능 상위 50개를 현장 단위로 반올림 → 중복 제거 → **다시 `evaluate`** → 여전히 실행 가능한 최선. Grid는 이미 격자 위라 첫 후보가 그대로 통과하지만, Optuna/GA 같은 연속 알고리즘이 붙었을 때 **"반올림하니 목표 미달"을 막는 안전망** |
+| [302-309](recommend.py#L302-L309) | `_interval(μ, σ, z)` | `μ ± zσ`를 [0, 100]으로 자른다 (회수율 101% 같은 표시 방지) |
+| [312-314](recommend.py#L312-L314) | `_feature_row` | 선택된 한 점을 판정기 입력 형태로 재구성 (유사 배치 수 계산용) |
+| [317-342](recommend.py#L317-L342) | `grade_confidence` | `ok`가 아니면 `low` / 판정기 없으면 `medium` (근거 부족) / σ 있음 + 유사 ≥ 5 → `high` / 유사 ≥ 2 → `medium` / 나머지 `low`. **목표 여유(margin)는 일부러 안 쓴다** — 비용 최소해는 정의상 목표 경계 위에 있어 여유가 항상 0 근처이고, 안전 여유는 이미 확률 제약(μ − 1.28σ)에 들어 있다 |
+| [473-484](recommend.py#L473-L484) | `_message` | ok: "목표 달성 가능 (확률 제약 기준)". infeasible: 근접 조건의 예상 회수율과 부족분, 불순물 합 > 6%면 **저불순물 원료와 블렌딩** 권고 (C급 원료 대응) |
+| [487-489](recommend.py#L487-L489) | `_num` | `820.0 → 820`, `4.5 → 4.5` |
 
 #### 일괄 처리
 
 | 라인 | 함수 | 설명 |
 |---|---|---|
-| [235-243](recommend.py#L235-L243) | `feed_from_row(row)` | DataFrame 한 행 → feed dict. **NaN을 None으로** 바꿔 `validate_feed`가 "누락"으로 정확히 보고하게 한다. 문자열은 `pd.isna` 검사에서 제외. 정제본의 `imputed_<성분>` 플래그가 켜진 열 이름은 `imputed` 키에 담는다 (2026-12-04 — "성분 …" 경고의 근거) |
-| [246-269](recommend.py#L246-L269) | `recommend_all` | 판정기를 **한 번만** 준비해 모든 배치에 재사용. 원료 `InputError`는 중단하지 않고 `(batch_id, 사유)`로 모은다. 목표값이 잘못됐으면 시작하기 전에 멈춘다 (2026-12-04) |
-| [272-291](recommend.py#L272-L291) | `load_batches(cfg)` | `processed`(기본): P1 정제 CSV를 읽고 원료 컬럼 존재 확인. 정제본은 성분을 등급별 중앙값으로 대치하고 공정은 NaN으로 두므로, **공정 결측만 거절**된다 (Module 2 정책 C와 동일). `raw_minimal`: 원본 최소 정리본 (성분 결측도 거절) |
+| [495-508](recommend.py#L495-L508) | `feed_from_row(row)` | DataFrame 한 행 → feed dict. **NaN을 None으로** 바꿔 `validate_feed`가 "누락"으로 정확히 보고하게 한다. 문자열은 `pd.isna` 검사에서 제외. 정제본의 `imputed_<성분>` 플래그가 켜진 열 이름은 `imputed` 키에 담는다 (2026-12-04 — "성분 …" 경고의 근거) |
+| [564-594](recommend.py#L564-L594) | `recommend_all` | 판정기를 **한 번만** 준비해 모든 배치에 재사용. 원료 `InputError`는 중단하지 않고 `(batch_id, 사유)`로 모은다. 목표값이 잘못됐으면 시작하기 전에 멈춘다 (2026-12-04) |
+| [597-616](recommend.py#L597-L616) | `load_batches(cfg)` | `processed`(기본): P1 정제 CSV를 읽고 원료 컬럼 존재 확인. 정제본은 성분을 등급별 중앙값으로 대치하고 공정은 NaN으로 두므로, **공정 결측만 거절**된다 (Module 2 정책 C와 동일). `raw_minimal`: 원본 최소 정리본 (성분 결측도 거절) |
 
-#### CLI `main(argv)` ([294-352](recommend.py#L294-L352))
+#### CLI `main(argv)` ([619-682](recommend.py#L619-L682))
 
 | 라인 | 설명 |
 |---|---|
-| [298-301](recommend.py#L298-L301) | `--feed`(JSON) / `--batch-id` / `--all` 중 **정확히 하나** (상호 배타 그룹) |
-| [302-309](recommend.py#L302-L309) | `--algo`, `--ni-min`, `--co-min`, `--json`, `--out`, `--no-domain`(필터 on/off 비교 실험용) |
-| [312-321](recommend.py#L312-L321) | 옵션을 cfg에 반영 — 목표를 cfg에 넣으므로 `config_hash`에도 반영된다 |
-| [323-329](recommend.py#L323-L329) | 배치 데이터 로드, 없는 ID면 종료 코드 2 |
-| [332-340](recommend.py#L332-L340) | `--all`: CSV 저장 후 상태별 건수와 건너뛴 건수 출력 |
-| [341-349](recommend.py#L341-L349) | 단건 실행, `InputError`는 stderr + 종료 코드 2 |
-| [351](recommend.py#L351) | `--json`이면 JSON, 아니면 텍스트 카드 |
+| [623-626](recommend.py#L623-L626) | `--feed`(JSON) / `--batch-id` / `--all` 중 **정확히 하나** (상호 배타 그룹) |
+| [627-634](recommend.py#L627-L634) | `--algo`, `--ni-min`, `--co-min`, `--json`, `--out`, `--no-domain`(필터 on/off 비교 실험용) |
+| [640-649](recommend.py#L640-L649) | 옵션을 cfg에 반영 — 목표를 cfg에 넣으므로 `config_hash`에도 반영된다 |
+| [651-657](recommend.py#L651-L657) | 배치 데이터 로드, 없는 ID면 종료 코드 2 |
+| [660-670](recommend.py#L660-L670) | `--all`: CSV 저장 후 상태별 건수와 건너뛴 건수 출력 |
+| [671-679](recommend.py#L671-L679) | 단건 실행, `InputError`는 stderr + 종료 코드 2 |
+| [681](recommend.py#L681) | `--json`이면 JSON, 아니면 텍스트 카드 |
 
 ---
 
@@ -1843,12 +1843,12 @@ recommend.py:121   select_closest(history)                   ← base.py: hard_o
 |---|---|---|
 | [14](report.py#L14) | `CONFIDENCE_KO` | high/medium/low → 높음/보통/낮음 |
 | [22-26](report.py#L22-L26) | `_dev_notice` | 모델 버전이 `mock`/`proxy`로 시작하면 "개발·검증용 모델 결과 — 실제 추천 수치가 아님" 자동 표기. **가짜 수치가 보고서에 섞이는 사고 방지** |
-| [29-34](report.py#L29-L34) | `_pred_line` | "예상 Ni 95.8% (90% 구간 94.1~97.2) · Co …" |
-| [37-42](report.py#L37-L42) | `_recipe_line` | "황산 820 L (5.50 L/kg) · 85 ℃ · 4.5 시간" (`:g`로 불필요한 소수점 제거) |
-| [45-74](report.py#L45-L74) | `format_card` | 상태별 작업자용 카드. ok: 목표·레시피·예측·신뢰도(+유사 배치 수). infeasible: "가장 근접한 조건" + 안내문. out_of_domain: 추천 불가 안내만 |
-| [77-78](report.py#L77-L78) | `write_json` | |
-| [81-100](report.py#L81-L100) | `to_frame` | 중첩 dict를 한 행으로 평탄화 (`ni_mean`, `ni_low`, `shortfall_co`, …) |
-| [103-107](report.py#L103-L107) | `write_csv` | 폴더 자동 생성, **`utf-8-sig`** (BOM)로 저장해 엑셀에서 한글이 깨지지 않게 |
+| [39-47](report.py#L39-L47) | `_pred_line` | "예상 Ni 95.8% (μ ± 1.645σ 범위 94.1~97.2) · Co …" |
+| [50-55](report.py#L50-L55) | `_recipe_line` | "황산 820 L (5.50 L/kg) · 85 ℃ · 4.5 시간" (`:g`로 불필요한 소수점 제거) |
+| [92-128](report.py#L92-L128) | `format_card` | 상태별 작업자용 카드. ok: 목표·레시피·예측·신뢰도(+유사 배치 수). infeasible: "가장 근접한 조건" + 안내문. out_of_domain: 추천 불가 안내만 |
+| [131-132](report.py#L131-L132) | `write_json` | |
+| [135-165](report.py#L135-L165) | `to_frame` | 중첩 dict를 한 행으로 평탄화 (`ni_mean`, `ni_low`, `shortfall_co`, …) |
+| [168-172](report.py#L168-L172) | `write_csv` | 폴더 자동 생성, **`utf-8-sig`** (BOM)로 저장해 엑셀에서 한글이 깨지지 않게 |
 
 카드 예시 (형식):
 
@@ -1856,7 +1856,7 @@ recommend.py:121   select_closest(history)                   ← base.py: hard_o
 [추천 레시피]  배치 BP-2025-0048
   목표 Ni ≥ 95% · Co ≥ 90%
   황산 820 L (5.50 L/kg) · 85 ℃ · 4.5 시간
-  예상 Ni 95.8% (90% 구간 94.1~97.2) · Co 91.3% (89.0~93.1)
+  예상 Ni 95.8% (μ ± 1.645σ 범위 94.1~97.2) · Co 91.3% (89.0~93.1)
   신뢰도: 보통 — 유사 과거 배치 7건
 ```
 
@@ -1921,8 +1921,8 @@ recommend.py:121   select_closest(history)                   ← base.py: hard_o
 
 #### [tests/conftest.py](tests/conftest.py)
 
-- `FEED_A` ([6-11](tests/conftest.py#L6-L11)): 불순물 합 3%, 100 kg — A급 수준, 달성 가능해야 하는 원료
-- `FEED_C` ([14-19](tests/conftest.py#L14-L19)): 불순물 합 16%, 150 kg — C급 수준, 어떤 조건으로도 달성 불가해야 하는 원료
+- `FEED_A` ([34-39](tests/conftest.py#L34-L39)): 불순물 합 3%, 100 kg — A급 수준, 달성 가능해야 하는 원료
+- `FEED_C` ([42-47](tests/conftest.py#L42-L47)): 불순물 합 16%, 150 kg — C급 수준, 어떤 조건으로도 달성 불가해야 하는 원료
 
 #### [tests/test_core.py](tests/test_core.py) — 부품 단위
 
@@ -1977,7 +1977,7 @@ recommend.py:121   select_closest(history)                   ← base.py: hard_o
 | `test_missing_feed_raises` | 결측 → InputError |
 | `test_interval_is_clipped_to_100` | 구간 [0, 100] |
 | `test_deterministic` | 시간 필드 빼면 두 번 실행 결과 동일 |
-| **`test_grid_matches_bisection_optimum`** | **정답 검증.** 단조 모델이므로 (T, t)마다 이분 탐색으로 연속 최소 황산량을 구하고, 그 최솟값과 Grid 결과의 차이가 **격자 간격(10 L) 이내**인지 확인 ([97-121](tests/test_recommend.py#L97-L121)) |
+| **`test_grid_matches_bisection_optimum`** | **정답 검증.** 단조 모델이므로 (T, t)마다 이분 탐색으로 연속 최소 황산량을 구하고, 그 최솟값과 Grid 결과의 차이가 **격자 간격(10 L) 이내**인지 확인 ([247-256](tests/test_recommend.py#L247-L256)) |
 | `test_card_and_json_for_each_status` | 상태 3종 카드 제목·JSON 왕복 |
 | `test_csv_roundtrip` | CSV 저장/읽기, 평탄화 컬럼 존재 |
 | `test_feed_from_row_turns_nan_into_none` | NaN → None 변환 |
@@ -2008,7 +2008,7 @@ P3 연결의 진화 (git 기록):
 |---|---|---|---|
 | 6.1 | 결정 변수 3개 (황산·온도·시간), `feed_kg`는 주어진 값 | 명세 문장마다 조합이 달라 셋 다 포함. 원료량은 설비 용량으로 정해지는 배치 크기 | `problem.DECISION_VARS` |
 | 6.2 | 목표 = 제약, 황산 최소화, 불가 시 사전식 | 시나리오("목표를 달성하는 경제적 조건")에 부합, 임의 가중치 λ 제거 | `Problem.evaluate`, `select_closest` |
-| 6.3 | 확률 제약 μ − 1.28σ | 성공 사례가 6건뿐인 영역에서 평균만 믿으면 위험. "90% 확률로 목표 이상" | `problem.py:184-190` |
+| 6.3 | 확률 제약 μ − 1.28σ | 성공 사례가 6건뿐인 영역에서 평균만 믿으면 위험. "90% 확률로 목표 이상" | `problem.py:406-408` |
 | 6.4 | Grid를 현장 단위로 생성 | 3변수라 전수 가능(전역 최적 보장), 반올림 단계 제거, 불연속 제약, 모델 독립성 (초기 근거였던 "트리 모델 = 기울기 0"은 P3가 Ridge를 택해 철회) | `optimizers/grid.py` |
 | 6.5 | 적용 범위 판정기 2개 분리 | 11축 평균은 공정 극단성을 희석 → 데이터 0건 영역 98% 통과 문제 | `domain.build_domains` |
 | 6.6 | 다목적 = (안전 마진 최대, 황산 최소) | Ni–Co r = 0.916라 (Ni, Co) 파레토는 거의 점 하나. 마진 = `min(μ_Ni − 95, μ_Co − 90)`. 무릎점 = "가성비 추천", 마진 0 지점 = 단일목적 해와 일치하는지 검증. **2026-12-04 구현:** 황산 대신 배치 원가, μ 대신 판정값(μ − 1.28σ)으로 여유를 잰다 (8.5절) | `multi_objective.py` |
@@ -2110,9 +2110,9 @@ bounded([96, 90, NaN], lo=95)  →  ok = [True, False, True]   ← NaN 이 통�
 
 | 위치 | 현재 | 바꿀 것 |
 |---|---|---|
-| [tests/conftest.py:22-24](tests/conftest.py#L22-L24) `cfg` 픽스처 | `load_config()` | `load_config(overrides={"predictor": {"type": "mock_analytic"}})` |
-| [tests/test_recommend.py:15-17](tests/test_recommend.py#L15-L17) `cfg_nodomain` 픽스처 | `load_config(overrides={"domain": …})` | 같은 overrides에 predictor 추가 |
-| [tests/test_core.py:164-166](tests/test_core.py#L164-L166) `test_ratio_constraint_applies_when_configured` | `load_config(overrides={"ratio_constraints": …})` | 같은 overrides에 predictor 추가 |
+| [tests/conftest.py:51-52](tests/conftest.py#L51-L52) `cfg` 픽스처 | `load_config()` | `load_config(overrides={"predictor": {"type": "mock_analytic"}})` |
+| [tests/test_recommend.py:23-24](tests/test_recommend.py#L23-L24) `cfg_nodomain` 픽스처 | `load_config(overrides={"domain": …})` | 같은 overrides에 predictor 추가 |
+| [tests/test_core.py:373-375](tests/test_core.py#L373-L375) `test_ratio_constraint_applies_when_configured` | `load_config(overrides={"ratio_constraints": …})` | 같은 overrides에 predictor 추가 |
 
 공통 함수 하나(`conftest.py`에 `test_config(**overrides)`)를 두고 세 곳이 그것을 쓰게 하면 깔끔하다.
 실제 모델 연결은 **별도 테스트**로 두고, 모델 파일이 없으면 skip한다.
@@ -2132,7 +2132,7 @@ python -m module3_optimization.recommend --all --out artifacts/recipes.csv
 
 **1-4. 🟠 Module 2의 `out_of_domain` 표시를 버리고 있음**
 
-`predict_batch`는 학습 범위(1~99%) 밖 입력에 `status="out_of_domain"`을 붙이는데, [predictors.py:155](predictors.py#L155) 어댑터는 예측값 두 열만 꺼내고 이 상태를 버린다.
+`predict_batch`는 학습 범위(1~99%) 밖 입력에 `status="out_of_domain"`을 붙이는데, [predictors.py:231](predictors.py#L231) 어댑터는 예측값 두 열만 꺼내고 이 상태를 버린다.
 Module 2 README가 "`predict_batch()`의 out_of_domain 상태를 참고하라"고 요구하고, Ridge는 범위 밖에서 직선으로 외삽한다 (예: 황산 3000 L → Ni 101.6%). 이 상태를 **제약으로 넣을지, 경고로만 쓸지** 정해야 한다.
 
 #### 2. 필수 서술(REPORT 5.5)을 위한 근거 작업
@@ -2206,7 +2206,7 @@ Module 2 README가 "`predict_batch()`의 out_of_domain 상태를 참고하라"�
 **4-4. 정리할 코드**
 
 - **`ProxyRFPredictor`** — 아무 데서도 쓰지 않는다. 삭제 또는 "미사용" 표시. (2026-12-04: 코드에 그대로 남아 있다)
-- **P2 특성 함수 연결은 불필요해졌다.** Module 2 모델이 내부에서 이미 `add_features`를 호출한다 ([module2_prediction/features.py:69](../module2_prediction/features.py#L69)). Module 3에서 `features.type: p2`로 바꾸면 파생 변수를 **두 번** 만들게 되므로 `identity`를 유지한다 (1.5절 E3 갱신함).
+- **P2 특성 함수 연결은 불필요해졌다.** Module 2 모델이 내부에서 이미 `add_features`를 호출한다 ([module2_prediction/features.py:76](../module2_prediction/features.py#L76)). Module 3에서 `features.type: p2`로 바꾸면 파생 변수를 **두 번** 만들게 되므로 `identity`를 유지한다 (1.5절 E3 갱신함).
 - **혼합 원료 데모** — Module 2 `mix_materials`로 7:3 혼합 원료를 `recommend`에 넣는 예시만 만들면 된다. (2026-12-04: 하지 않았다)
 
 **4-5. 커밋되지 않은 작업** — `P4_OVERVIEW.md`(신규), `README.md`(3.6절 · 결정 기록 수정). `main` 직접 push 금지 규칙에 따라 브랜치 → PR.
@@ -2479,7 +2479,7 @@ Module 2 파일은 바꾸지 않았다 — Module 2는 "범위 밖인가"라는 
 - 격자 전체의 적용 범위 거리는 원료와 무관하므로 한 번 계산해 다시 쓴다 (`domain.py`).
 - Grid 가 고른 조건은 이미 현장 단위라 다시 예측하지 않는다 (`recommend.py`).
 
-설정 11가지 × 420건 = 4,620건의 추천이 개선 전과 같은 것을 확인했다. 자세한 내용은 [README.md 3.8절](README.md).
+설정 11가지 × 420건 = 4,620건의 추천이 개선 전과 같은 것을 확인했다. 개선 전 수치는 2026-12-05 에 개선 직전 코드로 다시 쟀다 (1.14 ~ 1.38초 · 1.03 ~ 1.09초, 420건 순차 7.9분). 자세한 내용은 [README.md 3.8절](README.md).
 
 #### 권장 #7 — 알고리즘 비교 (2026-12-04)
 
@@ -2545,16 +2545,27 @@ Module 2 파일은 바꾸지 않았다 — Module 2는 "범위 밖인가"라는 
 | 3 | 탐색형이 해를 못 찾으면 "달성 불가"로 답함 (BP-2025-0033, `--algo random`) | 전체 격자가 아닌 알고리즘이 못 찾으면 Grid 로 다시 탐색하고 `meta.fallback` 에 기록 | `OptResult.exhaustive`, `recommend.py` 4단계 |
 | 4 | 채운 성분값으로 추천해도 표시가 없음 (BP-2025-0239, 신뢰도 높음) | "성분 …" 경고 1건. 신뢰도 · 화면 상태 · 3D 공정은 그대로 (P1 결정) | `recommend.imputed_warnings`, `feed_from_row` |
 | 5 | 3D 화면이 신뢰도 값을 이스케이프하지 않고 넣음 | 이스케이프 | `module4.html` 결과 카드 |
-| 6 | 3D 화면의 "90% 구간"이 μ ± 1.645σ 인데 표기에 없음 | 문구를 "90% 구간 (μ ± 1.645σ)"로 (값은 그대로) | `module4.html` 결과 카드 |
+| 6 | 3D 화면의 "90% 구간"이 μ ± 1.645σ 인데 표기에 없음 | 문구를 "90% 구간 (μ ± 1.645σ)"로 (값은 그대로). 2차 리뷰에서 "예측 참고 범위 (μ ± zσ)"로 다시 고쳤다 (아래) | `module4.html` 결과 카드 |
 | 7 | 회수율(정답) 결측이 생기면 중앙값으로 채워 학습 정답으로 씀 | 회수율은 채우지 않고, 정답이 없는 배치가 있으면 학습을 멈춤 | `cleaning.impute`, `module2_prediction/data.py` |
 
 - 3번: `meta.algorithm` 은 실제로 답을 낸 `grid` 로 기록된다. 알고리즘 비교 실험(`compare.py`)은 추천 함수를 거치지 않으므로 숫자가 바뀌지 않는다.
 - 4번: 420건 중 169건(추천 39건 중 13건 — 높음 3 · 보통 9 · 낮음 1)에 붙는다. 3D 화면(`W-IMPUTE`) · 데모 화면 · 근거 표(`evidence.flatten`)는 이 경고를 "데이터 밖 조건"으로 세지 않는다.
 - 2번: 목표 120% 를 쓰던 테스트 2개는 100% 로 바꿨다 (120% 는 이제 입력 오류다).
 
+#### 2차 코드 리뷰 반영 (2026-12-05)
+
+1차 수정 뒤 다시 받은 리뷰의 4건이다. 기본 추천 결과는 그대로다.
+
+| # | 문제 | 고친 내용 | 위치 |
+|---|---|---|---|
+| 1 | 추천이 없는 화면(목표 달성 불가)에서 "성분 …" 알림이 사라짐 | 데모 화면과 3D 화면이 추천 없는 결과에도 알림을 보여준다. `out_of_domain` 결과에도 알림을 싣는다 | `app/streamlit_app.py`, `module4.html` `applyWarningRules`, `recommend.py` |
+| 2 | pandas 결측 허용 자료형(`Float64` · `pd.NA`) 입력에서 배치 예측이 `TypeError` 로 실패 | 입력을 일반 float64 로 맞춘다 | `module2_prediction/inference.py` `predict_batch` |
+| 3 | JSON 숫자 `1e309`(무한대)의 검증 오류가 422 가 아니라 500 | 검증 오류 응답에서 JSON 에 실을 수 없는 숫자를 글자로 바꾼다 | `api/main.py` `invalid_request` |
+| 4 | 3D 화면이 구간을 "90%" · 1.645 로 고정해 적음 | 결과에 `meta.interval_z` 를 싣고, 3D 화면과 CLI 카드는 "예측 참고 범위 (μ ± zσ)"로 적는다 | `recommend.py`, `module4.html`, `report.py` |
+
 #### 테스트
 
-저장소 전체 332개 통과 (optuna · pymoo · shap · lime 까지 설치한 환경). `requirements-runtime.txt`만 설치하면 그 넷이 필요한 14개를 건너뛰고 314개가 통과한다. Module 3 테스트 파일은 13개다 (API 통합 테스트 `test_api.py` 포함 — fastapi 가 없는 환경에서는 건너뛴다).
+저장소 전체 336개 통과 (optuna · pymoo · shap · lime 까지 설치한 환경). `requirements-runtime.txt`만 설치하면 그 넷이 필요한 14개를 건너뛰고 318개가 통과한다. Module 3 테스트 파일은 13개다 (API 통합 테스트 `test_api.py` 포함 — fastapi 가 없는 환경에서는 건너뛴다).
 
 ---
 
@@ -2633,7 +2644,7 @@ print(r.to_json())
 
 ### A.1 실제로 있는 "재학습" — Module 2 내부의 마지막 단계
 
-[module2_prediction/train.py:200-208](../module2_prediction/train.py#L200-L208):
+[module2_prediction/train.py:261-271](../module2_prediction/train.py#L261-L271):
 
 ```python
 # 7. 전체 420행 재학습 → Module 3 용 저장
