@@ -16,16 +16,20 @@
     python -m module3_optimization.recommend --batch-id BP-2025-0048
     python -m module3_optimization.recommend --feed feed.json --ni-min 95 --co-min 90
     python -m module3_optimization.recommend --all --out artifacts/recipes.csv
+    python -m module3_optimization.recommend --all --jobs 8      # 프로세스 8개로 나눠 실행
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 
+import numpy as np
 import pandas as pd
 
 from module3_optimization import economics as E
@@ -34,7 +38,7 @@ from module3_optimization.constraints import round_to_unit
 from module3_optimization.domain import DomainChecker, build_domains
 from module3_optimization.optimizers import get_optimizer, select_closest
 from module3_optimization.optimizers.base import rank_feasible
-from module3_optimization.predictors import build_predictor
+from module3_optimization.predictors import Predictor, build_predictor
 from module3_optimization.problem import (
     DECISION_VARS,
     FEED_COLS,
@@ -62,8 +66,13 @@ def recommend(
     feed_domain: DomainChecker | None = None,
     seed: int = 0,
     budget: int | None = None,
+    predictor: Predictor | None = None,
 ) -> Recipe:
-    """원료 하나에 대한 추천. domain · feed_domain 을 안 주면 config 에 따라 만든다."""
+    """원료 하나에 대한 추천. domain · feed_domain 을 안 주면 config 에 따라 만든다.
+
+    predictor 를 안 주면 호출마다 모델 파일을 읽는다 (약 0.2초). 여러 건을 추천하는 쪽
+    (recommend_all · API · 데모 화면)은 build_predictor(cfg) 를 한 번만 불러 넘긴다.
+    """
     start = time.perf_counter()
     cfg = cfg or load_config()
     clean = validate_feed(feed)
@@ -72,7 +81,7 @@ def recommend(
     if domain is None and feed_domain is None and get(cfg, "domain.enabled"):
         domain, feed_domain = build_domains(cfg)
 
-    predictor = build_predictor(cfg)
+    predictor = predictor or build_predictor(cfg)
     meta = {
         "objective": E.objective(cfg),
         "algorithm": algo,
@@ -183,7 +192,18 @@ def _snap_and_verify(problem: Problem, history: pd.DataFrame) -> pd.Series | Non
     ranked = rank_feasible(history, problem.rank_keys).head(SNAP_CANDIDATES)
     if ranked.empty:
         return None
-    snapped = round_to_unit(ranked[list(DECISION_VARS)], problem.variables)
+    cols = list(DECISION_VARS)
+    snapped = round_to_unit(ranked[cols], problem.variables)
+    # 후보가 이미 현장 단위면(격자에서 고르는 알고리즘) 다시 평가해도 같은 값이 나온다 —
+    # 예측 모델을 한 번 더 부르지 않고 첫 후보를 그대로 쓴다. σ 를 실제로 계산한 행이어야 한다.
+    exact = bool(ranked["std_exact"].all()) if "std_exact" in ranked else False
+    if exact and np.allclose(
+        snapped.to_numpy(dtype=float),
+        ranked[cols].to_numpy(dtype=float),
+        rtol=0,
+        atol=1e-9,
+    ):
+        return ranked.iloc[0]
     snapped = snapped.drop_duplicates()
     rechecked = problem.evaluate(snapped)
     survivors = rank_feasible(rechecked, problem.rank_keys)
@@ -370,29 +390,74 @@ def feed_from_row(row: pd.Series) -> dict:
     }
 
 
-def recommend_all(
-    data: pd.DataFrame, cfg: dict | None = None, algo: str = "grid", **kwargs
-) -> tuple[list[Recipe], list[tuple[str, str]]]:
-    """여러 배치 일괄 추천. 판정기는 한 번만 만든다. (recipes, [(batch_id, 오류)]) 반환."""
-    cfg = cfg or load_config()
-    domain = feed_domain = None
-    if get(cfg, "domain.enabled"):
-        domain, feed_domain = build_domains(cfg)
-    recipes, errors = [], []
-    for _, row in data.iterrows():
+class _BatchRunner:
+    """일괄 추천용: 설정 · 예측기 · 판정기를 한 번만 만들고 원료를 하나씩 받는다."""
+
+    def __init__(self, cfg: dict, algo: str, kwargs: dict):
+        self.cfg, self.algo, self.kwargs = cfg, algo, kwargs
+        self.predictor = build_predictor(cfg)
+        self.domain = self.feed_domain = None
+        if get(cfg, "domain.enabled"):
+            self.domain, self.feed_domain = build_domains(cfg)
+
+    def __call__(self, feed: dict) -> Recipe | str:
+        """Recipe, 입력 오류면 오류 문구."""
         try:
-            recipes.append(
-                recommend(
-                    feed_from_row(row),
-                    cfg=cfg,
-                    algo=algo,
-                    domain=domain,
-                    feed_domain=feed_domain,
-                    **kwargs,
-                )
+            return recommend(
+                feed,
+                cfg=self.cfg,
+                algo=self.algo,
+                domain=self.domain,
+                feed_domain=self.feed_domain,
+                predictor=self.predictor,
+                **self.kwargs,
             )
         except InputError as exc:
-            errors.append((str(row.get("batch_id")), str(exc)))
+            return str(exc)
+
+
+_WORKER: _BatchRunner | None = None
+
+
+def _worker_init(cfg: dict, algo: str, kwargs: dict, threads: int) -> None:
+    # 프로세스마다 CPU 수만큼 스레드를 띄우면(RandomForest n_jobs=-1) 서로 밀어낸다
+    os.environ["LOKY_MAX_CPU_COUNT"] = str(threads)
+    global _WORKER
+    _WORKER = _BatchRunner(cfg, algo, kwargs)
+
+
+def _worker_run(feed: dict) -> Recipe | str:
+    return _WORKER(feed)
+
+
+def recommend_all(
+    data: pd.DataFrame,
+    cfg: dict | None = None,
+    algo: str = "grid",
+    jobs: int = 1,
+    **kwargs,
+) -> tuple[list[Recipe], list[tuple[str, str]]]:
+    """여러 배치 일괄 추천. 예측기 · 판정기는 한 번만 만든다. (recipes, [(batch_id, 오류)]) 반환.
+
+    jobs > 1 이면 배치를 프로세스 여러 개에 나눠 돌린다. 결과와 순서는 jobs = 1 과 같다.
+    """
+    cfg = cfg or load_config()
+    ids = [str(row.get("batch_id")) for _, row in data.iterrows()]
+    feeds = [feed_from_row(row) for _, row in data.iterrows()]
+    jobs = max(1, min(int(jobs or 1), len(feeds)))
+    if jobs > 1:
+        threads = max(1, (os.cpu_count() or 1) // jobs)
+        with ProcessPoolExecutor(
+            max_workers=jobs,
+            initializer=_worker_init,
+            initargs=(cfg, algo, kwargs, threads),
+        ) as pool:
+            results = list(pool.map(_worker_run, feeds, chunksize=4))
+    else:
+        runner = _BatchRunner(cfg, algo, kwargs)
+        results = [runner(feed) for feed in feeds]
+    recipes = [r for r in results if isinstance(r, Recipe)]
+    errors = [(i, r) for i, r in zip(ids, results) if not isinstance(r, Recipe)]
     return recipes, errors
 
 
@@ -434,6 +499,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-domain", action="store_true", help="적용 범위 필터 끄기 (비교용)"
     )
+    parser.add_argument(
+        "--jobs", type=int, default=1, help="--all 을 나눠 돌릴 프로세스 수 (기본 1)"
+    )
     args = parser.parse_args(argv)
 
     cfg = load_config()
@@ -457,7 +525,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.all:
-            recipes, errors = recommend_all(data, cfg=cfg, algo=args.algo)
+            recipes, errors = recommend_all(
+                data, cfg=cfg, algo=args.algo, jobs=args.jobs
+            )
             out = args.out or "artifacts/recipes.csv"
             report.write_csv(recipes, out)
             counts = pd.Series([r.status for r in recipes]).value_counts().to_dict()

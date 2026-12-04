@@ -35,14 +35,18 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
     X = candidates.copy()
     for col in C.FEATURE_COLS:
         X[col] = pd.to_numeric(X.get(col), errors="coerce")
-    status = pd.Series("ok", index=X.index, dtype=object)
-    warn = pd.Series([[] for _ in range(len(X))], index=X.index, dtype=object)
+    # 행마다 파이썬 반복을 돌지 않는다 — Module 3 가 후보 9.3만 행을 한 번에 넘긴다.
+    n = len(X)
+    invalid = np.zeros(n, dtype=bool)
+    outside = np.zeros(n, dtype=bool)
+    notes = np.full(n, "", dtype=object)
 
     def flag(mask, state, msg):
-        for i in X.index[mask]:
-            warn[i].append(msg)
-            if state == "invalid_input" or status[i] == "ok":
-                status[i] = state
+        mask = np.asarray(mask, dtype=bool)
+        if not mask.any():
+            return
+        notes[mask] = np.where(notes[mask] == "", msg, notes[mask] + "; " + msg)
+        (invalid if state == "invalid_input" else outside)[mask] = True
 
     need = C.PROCESS if mode == "optimization" else ["feed_kg"]
     flag(X[need].isna().any(axis=1).to_numpy(), "invalid_input", "필수 공정 값 누락")
@@ -59,21 +63,28 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
         out = (v < rng.loc[col, "p01"]) | (v > rng.loc[col, "p99"])
         flag(out.to_numpy(), "out_of_domain", f"{col} 학습 범위(1~99%) 밖")
 
-    pred = np.full((len(X), 2), np.nan)
-    ok = (status != "invalid_input").to_numpy()
+    pred = np.full((n, 2), np.nan)
+    ok = ~invalid
     if ok.any():
         pred[ok] = model.predict(X.loc[ok])
     rejected = ok & np.isnan(pred).any(axis=1)
     flag(rejected, "invalid_input", "모델 정책상 공정 결측 입력은 예측하지 않음")
 
+    # invalid_input 이 out_of_domain 보다 우선한다
+    status = np.where(invalid, "invalid_input", np.where(outside, "out_of_domain", "ok"))
     result = {
         "ni_recovery_pct_pred": pred[:, 0], "co_recovery_pct_pred": pred[:, 1],
-        "status": status, "warnings": warn.map("; ".join), "model_version": model.model_version,
+        "status": pd.Series(status, index=X.index, dtype=object),
+        # tolist(): 종전(Series.map)과 같은 dtype 으로 추론되게 한다
+        "warnings": pd.Series(notes.tolist(), index=X.index),
+        "model_version": model.model_version,
     }
     if hasattr(model, "conformal_"):
-        lower, upper = model.predict_interval(X, level=0.90, joint=True)
+        # 모든 행을 예측했으면 그 예측을 그대로 쓴다 (같은 입력을 한 번 더 예측하지 않는다)
+        lower, upper = model.predict_interval(X, level=0.90, joint=True,
+                                              pred=pred if ok.all() else None)
         # 보정 구간은 학습 적용 범위 안의 정상 입력에만 제시한다.
-        unreliable = (status != "ok").to_numpy()
+        unreliable = status != "ok"
         lower[unreliable] = np.nan
         upper[unreliable] = np.nan
         result.update({

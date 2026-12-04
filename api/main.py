@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from module3_optimization.config import load_config  # noqa: E402
 from module3_optimization.domain import build_domains  # noqa: E402
+from module3_optimization.predictors import build_predictor  # noqa: E402
 from module3_optimization.problem import InputError  # noqa: E402
 from module3_optimization.recommend import feed_from_row, load_batches, recommend  # noqa: E402
 
@@ -34,6 +35,7 @@ async def lifespan(_: FastAPI):
     S["cfg"] = load_config()
     S["batches"] = load_batches(S["cfg"])
     S["domain"], S["feed_domain"] = build_domains(S["cfg"])
+    S["predictor"] = build_predictor(S["cfg"])
     yield
     S.clear()
 
@@ -74,7 +76,7 @@ def _run(feed: dict, target: Target | None) -> dict:
     try:
         rec = recommend(
             feed, target=tgt or None, cfg=S["cfg"], algo="grid",
-            domain=S["domain"], feed_domain=S["feed_domain"],
+            domain=S["domain"], feed_domain=S["feed_domain"], predictor=S["predictor"],
         )
     except InputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

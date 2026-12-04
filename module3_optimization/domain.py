@@ -14,6 +14,8 @@ config.yaml 의 domain.source 를 processed 로 바꾼다.
 
 from __future__ import annotations
 
+import hashlib
+
 import numpy as np
 import pandas as pd
 from sklearn.neighbors import NearestNeighbors
@@ -22,6 +24,8 @@ from sklearn.preprocessing import StandardScaler
 from module3_optimization.config import get
 
 DECISION_COLS = ["acid_l", "temp_c", "time_hr"]
+# 이 행 수 이상인 거리 계산만 기억해 둔다 (격자 전체). 작은 입력은 계산이 더 빠르다.
+CACHE_MIN_ROWS = 10_000
 FEED_COLS = [
     "ni_pct",
     "co_pct",
@@ -66,9 +70,22 @@ class DomainChecker:
         return self.scaler.transform(values)
 
     def distance(self, X: pd.DataFrame) -> np.ndarray:
-        """각 행의 k-최근접 학습 배치 평균 거리."""
-        dist, _ = self.nn.kneighbors(self._z(X), n_neighbors=self.k)
-        return dist.mean(axis=1)
+        """각 행의 k-최근접 학습 배치 평균 거리.
+
+        큰 입력은 바로 앞의 결과를 기억해 둔다. 판정 열이 결정 변수뿐이면(기본) 격자 탐색은
+        원료가 달라도 같은 9.3만 점을 묻는다 — 같은 입력이 다시 오면 계산하지 않고 돌려준다.
+        """
+        z = self._z(X)
+        key = None
+        if len(z) >= CACHE_MIN_ROWS:
+            key = (z.shape, hashlib.blake2b(z.tobytes(), digest_size=16).digest())
+            if key == getattr(self, "_last_key", None):
+                return self._last_distance.copy()
+        dist, _ = self.nn.kneighbors(z, n_neighbors=self.k)
+        out = dist.mean(axis=1)
+        if key is not None:
+            self._last_key, self._last_distance = key, out.copy()
+        return out
 
     def in_domain(self, X: pd.DataFrame) -> np.ndarray:
         return self.distance(X) <= self.threshold

@@ -1,0 +1,62 @@
+# 테스트 자동 실행 — main 에 올라가는 코드와 PR 마다 돈다.
+#
+# Dockerfile 과 같은 순서로 파이프라인을 만든 뒤 테스트한다:
+#   원본 엑셀 → Module 1 정제 → Module 2 학습 → pytest
+# 정제본과 모델은 저장소에 없으므로(.gitignore) 여기서 만들어야 통합 테스트가 건너뛰지 않는다.
+#
+# 두 가지 환경으로 돈다.
+#   런타임      requirements-runtime.txt 만 (Docker 이미지와 같다). optuna · pymoo · shap · lime 이
+#               필요한 테스트와 학습의 SHAP · LIME 단계는 건너뛴다 — 건너뛰어도 깨지지 않는지 본다.
+#   실험 포함   위 네 패키지를 더 깔아 알고리즘 비교 · 파레토 · SHAP · LIME 까지 돌린다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 테스트 (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 런타임
+            extras: ""
+          - name: 실험 포함
+            # 셸이 '>' 를 출력 돌리기로 읽지 않게 하나씩 따옴표로 묶는다
+            extras: "'optuna>=3.5' 'pymoo>=0.6' 'shap>=0.44' 'lime>=0.2'"
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12" # Dockerfile 과 같은 버전
+          cache: pip
+          cache-dependency-path: |
+            requirements-runtime.txt
+            requirements.txt
+
+      - name: 의존성 설치
+        run: pip install -r requirements-runtime.txt pytest ${{ matrix.extras }}
+
+      - name: Module 1 정제 (원본 엑셀 → data/processed)
+        run: python -m module1_preprocessing.cleaning
+
+      - name: Module 2 학습 (→ artifacts/recovery_model.joblib)
+        run: python -m module2_prediction.train
+
+      - name: 테스트
+        run: python -m pytest module1_preprocessing module2_prediction module3_optimization -q -rs

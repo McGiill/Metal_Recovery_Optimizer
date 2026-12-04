@@ -216,12 +216,13 @@ class RecoveryModel:
         out[~self.accepts(self._inputs(X))] = np.nan
         return out
 
-    def predict_interval(self, X: pd.DataFrame, level: float = 0.90,
-                         joint: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    def predict_interval(self, X: pd.DataFrame, level: float = 0.90, joint: bool = True,
+                         pred: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Conformal 보정 예측구간을 반환한다.
 
         joint=True는 Ni와 Co가 동시에 구간 안에 드는 비율을 보정한 폭을 사용한다.
         개발 구간의 시간순 OOF 잔차로 내부 보정한 구간이며 신규 외부 데이터 보장은 아니다.
+        pred 에 같은 X 의 predict() 결과를 주면 다시 예측하지 않는다.
         """
         calibration = getattr(self, "conformal_", None)
         if calibration is None:
@@ -230,6 +231,7 @@ class RecoveryModel:
         table = calibration["joint" if joint else "marginal"]
         if key not in table:
             raise ValueError(f"지원하지 않는 예측구간 수준: {level}; 가능={sorted(table)}")
-        pred = self.predict(X)
+        if pred is None:
+            pred = self.predict(X)
         half_width = np.asarray(table[key], dtype=float)
         return pred - half_width, pred + half_width

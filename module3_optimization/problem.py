@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -31,6 +32,7 @@ from module3_optimization.predictors import (
     RANGE_COLS,
     Predictor,
     build_predictor,
+    supports_staged,
 )
 
 if TYPE_CHECKING:
@@ -205,11 +207,16 @@ class Problem:
 
     # ── 평가 ────────────────────────────────────────────────
 
-    def evaluate(self, U: pd.DataFrame) -> pd.DataFrame:
+    def evaluate(self, U: pd.DataFrame, lazy_std: bool = False) -> pd.DataFrame:
         """후보 공정 조건 여러 개 → 예측 · 판정값 · 제약 · 비용이 붙은 DataFrame.
 
         U 는 DECISION_VARS 컬럼을 가진 여러 행. 예측은 한 번만 호출한다 (배치).
         반환 index 는 U 의 index 와 같다.
+
+        lazy_std=True 면 σ 를 "결과를 바꿀 수 있는 행"에만 계산한다 (_evaluate_lazy — Grid 가속용).
+        실행 가능 여부(feasible · hard_ok)와 최선 해 · 가장 근접한 해는 전부 계산한 것과 같다.
+        σ 를 계산하지 않은 행은 std_exact = False 이고, 그 행의 σ · 판정값 · 미달량은 하한 σ 로
+        계산한 낙관적인 값이다. 등고선처럼 모든 행의 σ 가 필요하면 lazy_std=False(기본)로 부른다.
         """
         missing = [v for v in DECISION_VARS if v not in U]
         if missing:
@@ -217,15 +224,119 @@ class Problem:
         U = U[list(DECISION_VARS)].astype(float)
 
         X = self.feature_fn(self._attach_feed(U))
-        pred = self.predictor.predict(X)
+        if lazy_std and supports_staged(self.predictor):
+            out = self._evaluate_lazy(U, X)
+            if out is not None:
+                return out
+        pred = self._aligned(self.predictor.predict(X), U)
+        # feature_fn(P2)이 index 를 바꿔도 concat 에서 행이 어긋나지 않게 위치 기준으로 맞춘다.
+        out = self._assemble(U, X.set_axis(U.index), pred)
+        out["std_exact"] = True
+        return out
+
+    @staticmethod
+    def _aligned(pred: pd.DataFrame, U: pd.DataFrame) -> pd.DataFrame:
         if len(pred) != len(U):
             raise ValueError(
                 f"예측 행 수 {len(pred)} 가 입력 행 수 {len(U)} 와 다르다."
             )
-        # feature_fn(P2)이 index 를 바꿔도 concat 에서 행이 어긋나지 않게 위치 기준으로 맞춘다.
-        X = X.set_axis(U.index)
-        pred = pred.set_axis(U.index)
+        return pred.set_axis(U.index)
 
+    def _chance_z(self) -> float:
+        if not get(self.cfg, "uncertainty.use_chance_constraint"):
+            return 0.0
+        return float(get(self.cfg, "uncertainty.chance_z", 0.0))
+
+    def _evaluate_lazy(self, U: pd.DataFrame, X: pd.DataFrame) -> pd.DataFrame | None:
+        """σ 를 필요한 행에만 계산하는 평가. 결과가 달라질 수 있으면 None (호출 쪽이 전부 계산).
+
+        σ 계산(보조 앙상블 예측)이 평가 시간의 3분의 2를 차지한다. σ ≥ 하한(std_floor)이고
+        판정값 μ − z·σ 는 σ 가 클수록 작아지므로, 하한 σ 로 계산한 값은 "가장 유리한 경우"다.
+
+          1. 하한 σ 로도 실행 불가인 행은 실제로도 실행 불가 → σ 를 계산하지 않는다.
+             실행 가능할 수 있는 행에만 σ 를 계산한다. 실행 가능 해가 있으면 여기서 끝.
+          2. 실행 가능 해가 없으면 "가장 근접한 조건"(미달량 합 최소)을 찾아야 한다.
+             하한 σ 로 계산한 미달량은 실제 미달량의 하한이다. 그 하한이 지금까지 정확히
+             계산한 최소 미달량보다 큰 행은 최소가 될 수 없다 → 나머지 행에만 σ 를 계산한다.
+        """
+        mean = self._aligned(self.predictor.predict_mean(X), U)
+        X = X.set_axis(U.index)
+        n = len(U)
+        floor = np.asarray(
+            getattr(self.predictor, "std_floor", None) or (0.0, 0.0), dtype=float
+        )
+        std = np.tile(floor, (n, 1))
+        exact = np.zeros(n, dtype=bool)
+        distance = self.domain.distance(X) if self.domain is not None else None
+
+        def assemble() -> pd.DataFrame:
+            pred = mean.assign(ni_std=std[:, 0], co_std=std[:, 1])
+            return self._assemble(U, X, pred, distance)
+
+        def refine(rows: np.ndarray) -> bool:
+            """rows(위치)의 σ 를 실제로 계산한다. 하한보다 작은 σ 가 나오면 False."""
+            rows = rows[~exact[rows]]
+            if rows.size == 0:
+                return True
+            got = np.asarray(self.predictor.predict_std(X.iloc[rows]), dtype=float)
+            std[rows] = got
+            exact[rows] = True
+            return not (got < floor - 1e-9).any()
+
+        def floor_broken() -> None:
+            warnings.warn(
+                "예측기의 std_floor 보다 작은 σ 가 나왔다. σ 를 전부 다시 계산한다.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+
+        # 1. 실행 가능할 수 있는 행
+        out = assemble()
+        maybe = np.flatnonzero(out["feasible"].to_numpy())
+        if maybe.size:
+            if not refine(maybe):
+                return floor_broken()
+            out = assemble()
+
+        # 2. 실행 가능 해가 없으면 가장 근접한 조건의 후보
+        if not out["feasible"].any():
+            candidate = out["hard_ok"].to_numpy()
+            mu = mean[["ni_pred", "co_pred"]].to_numpy(dtype=float)
+            chunk = 512
+            while True:
+                short = self._shortfall(mu, std).sum(axis=1)
+                known = candidate & exact & np.isfinite(short)
+                best = short[known].min() if known.any() else np.inf
+                todo = np.flatnonzero(candidate & ~exact & (short <= best))
+                if todo.size == 0:
+                    break
+                todo = todo[np.argsort(short[todo], kind="stable")][:chunk]
+                if not refine(todo):
+                    return floor_broken()
+                chunk *= 4
+            out = assemble()
+
+        out["std_exact"] = exact
+        return out
+
+    def _shortfall(self, mu: np.ndarray, std: np.ndarray) -> np.ndarray:
+        """목표 미달량 (n, 2), 열 순서 [ni, co]: max(목표 − (μ − z·σ), 0)."""
+        target = np.array(
+            [self.target["ni_recovery_pct"], self.target["co_recovery_pct"]],
+            dtype=float,
+        )
+        # 확률 제약을 끈 채(z = 0) σ 가 inf 면 0 × inf = NaN 이다 — 그 행은 예측 실패로 걸러진다
+        with np.errstate(invalid="ignore"):
+            return np.clip(target - (mu - self._chance_z() * std), 0.0, None)
+
+    def _assemble(
+        self,
+        U: pd.DataFrame,
+        X: pd.DataFrame,
+        pred: pd.DataFrame,
+        distance: np.ndarray | None = None,
+    ) -> pd.DataFrame:
+        """예측(평균 · σ)이 정해진 뒤의 계산: 판정값 · 미달량 · 제약 · 비용."""
         out = pd.concat([U, pred[PRED_COLS]], axis=1)
         # 예측 모델 학습 범위 판정 (선택 열). 범위 정보가 없는 예측기는 '범위 안'으로 본다.
         for col in RANGE_COLS:
@@ -235,23 +346,21 @@ class Problem:
         out["acid_per_feed"] = out["acid_l"] / self.feed["feed_kg"]
         out["uncertainty"] = out["ni_std"] + out["co_std"]
 
-        z = (
-            get(self.cfg, "uncertainty.chance_z", 0.0)
-            if get(self.cfg, "uncertainty.use_chance_constraint")
-            else 0.0
-        )
+        z = self._chance_z()
         out["ni_judged"] = out["ni_pred"] - z * out["ni_std"]
         out["co_judged"] = out["co_pred"] - z * out["co_std"]
-        out["shortfall_ni"] = (self.target["ni_recovery_pct"] - out["ni_judged"]).clip(
-            lower=0
+        short = self._shortfall(
+            out[["ni_pred", "co_pred"]].to_numpy(dtype=float),
+            out[["ni_std", "co_std"]].to_numpy(dtype=float),
         )
-        out["shortfall_co"] = (self.target["co_recovery_pct"] - out["co_judged"]).clip(
-            lower=0
-        )
+        out["shortfall_ni"] = short[:, 0]
+        out["shortfall_co"] = short[:, 1]
         out["shortfall_total"] = out["shortfall_ni"] + out["shortfall_co"]
 
         if self.domain is not None:
-            out["domain_distance"] = self.domain.distance(X)
+            out["domain_distance"] = (
+                self.domain.distance(X) if distance is None else distance
+            )
 
         results = self._constraints(out)
         hard = [name for name in results if not name.startswith("target_")]
