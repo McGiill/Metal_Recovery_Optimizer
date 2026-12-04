@@ -10,7 +10,7 @@
   1. 같은 LightGBM 으로 공정 결측 정책 A/B/C × F0/F1 비교 (+ Module 1 전역 대치값 참고)
   2. 모델별(Ridge/RF/XGBoost/LightGBM) 특징 집합 F0~F5 비교
   3. 단순한 모델부터 비교해 최종 모델 선택 → Arrhenius 민감도 → 제한된 튜닝
-  4. 시험 평가, 등급·목표 판정, conformal 예측구간, 중요도·SHAP·학습곡선
+  4. 시험 평가, 등급·목표 판정, conformal 예측구간, 중요도·SHAP·LIME·학습곡선
   5. 전체 420행으로 재학습한 모델을 artifacts/ 에 저장 (Module 3 predictor.type: real)
 선택은 모두 개발 구간의 시간순 CV 로만 한다. 시험 구간은 선택에 쓰지 않는다.
 """
@@ -223,10 +223,10 @@ def main() -> None:
         goal[f"{t}_resid"] = goal[t] - goal[f"{t}_pred"]
     goal.to_csv(C.OUTPUT_DIR / "target_region_cases.csv", index=False, encoding="utf-8-sig")
 
-    # 7. 해석 · 학습곡선 · SHAP · 그림
-    from .explain import (learning_curve, make_figures, make_shap_figures,
-                          permutation_table, shap_tables)
-    print("\n[7] 중요도 · 학습곡선 · SHAP · 그림")
+    # 7. 해석 · 학습곡선 · SHAP · LIME · 그림
+    from .explain import (learning_curve, lime_tables, make_figures, make_lime_figure,
+                          make_shap_figures, permutation_table, shap_tables)
+    print("\n[7] 중요도 · 학습곡선 · SHAP · LIME · 그림")
     imp = permutation_table(model_dev, test[test["process_complete"]])
     imp.to_csv(C.OUTPUT_DIR / "permutation_importance_test.csv", index=False, encoding="utf-8-sig")
     lc = learning_curve(spec, dev)
@@ -245,6 +245,18 @@ def main() -> None:
         shap_importance.to_csv(C.OUTPUT_DIR / "shap_importance_test.csv", index=False,
                                encoding="utf-8-sig")
         make_shap_figures(shap_values, shap_importance)
+
+    # LIME 도 설명 전용이다 (SHAP 은 전체 경향, LIME 은 배치 하나의 근처). 없으면 이 단계만 건너뛴다.
+    if importlib.util.find_spec("lime") is None:
+        print("  → lime 이 설치돼 있지 않아 LIME 표 · 그림을 건너뛴다 (requirements.txt 로 설치하면 만든다)")
+    else:
+        lime_values, lime_importance = lime_tables(
+            model_dev, dev[dev["process_complete"]], test[test["process_complete"]]
+        )
+        lime_values.to_csv(C.OUTPUT_DIR / "lime_values_test.csv", index=False, encoding="utf-8-sig")
+        lime_importance.to_csv(C.OUTPUT_DIR / "lime_importance_test.csv", index=False,
+                               encoding="utf-8-sig")
+        make_lime_figure(lime_values)
 
     # 8. 전체 420행 재학습 → Module 3 용 저장
     final_model = train_model(df, **spec)
