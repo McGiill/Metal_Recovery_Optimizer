@@ -44,10 +44,19 @@ def test_grid_reports_infeasible_with_closest_candidate(cfg, feed_c):
 
 
 def test_impossible_target_is_infeasible(cfg, feed_a):
+    # 100% 는 받을 수 있는 가장 높은 목표다 (그보다 큰 값은 입력 오류). 가짜 모델의 판정값은
+    # 최대 97.5% 라 어떤 조건으로도 닿지 못한다.
     result = GridSearch("coarse_step").run(
-        Problem.from_config(feed_a, cfg, target={"ni_recovery_pct": 120.0})
+        Problem.from_config(feed_a, cfg, target={"ni_recovery_pct": 100.0})
     )
     assert not result.found
+
+
+def test_only_the_full_grid_is_exhaustive(cfg, feed_a):
+    """성긴 격자가 해를 못 찾은 것은 "없다"가 아닐 수 있다 — recommend() 가 이 표시를 본다."""
+    problem = Problem.from_config(feed_a, cfg)
+    assert GridSearch().run(problem).exhaustive
+    assert not GridSearch("coarse_step").run(problem).exhaustive
 
 
 def test_tie_break_order():

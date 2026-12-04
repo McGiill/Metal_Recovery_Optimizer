@@ -90,6 +90,48 @@ def test_predict_batch_status(df):
     assert out.iloc[1][["ni_recovery_pct_pred", "co_recovery_pct_pred"]].isna().all()
 
 
+def test_predict_batch_survives_impossible_rows(df):
+    """입력 오류 행 하나가 배치 전체를 실패시키지 않는다. 정상 행의 결과는 혼자 예측한 것과 같다."""
+    dev, _ = split_dev_test(df)
+    oof = forward_cv(lambda: RecoveryModel("ridge", "C", "F5", arrhenius_k=3000), dev)
+    model = RecoveryModel("ridge", "C", "F5", arrhenius_k=3000).fit(dev, dev[C.TARGETS])
+    model.conformal_ = calibrate_conformal(oof)
+    good = dev[dev["process_complete"] & dev["composition_complete"]].head(6)[["grade"] + C.FEATURE_COLS].copy()
+    cand = good.copy()
+    at = lambda i, col: (cand.index[i], col)
+    cand.loc[at(1, "temp_c")] = -273.15       # 절대영도 — Arrhenius 항이 0 으로 나누기
+    cand.loc[at(2, "ni_pct")] = np.inf
+    cand.loc[at(3, "temp_c")] = np.inf        # 종전에는 검사를 통과해 모델이 ValueError
+    cand.loc[at(4, "acid_l")] = -np.inf
+    out = predict_batch(model, cand)
+    assert out["status"].tolist() == ["ok", "invalid_input", "invalid_input", "invalid_input",
+                                      "invalid_input", "ok"]
+    bad = out.iloc[1:5].drop(columns=["status", "warnings", "model_version"])
+    assert bad.isna().all().all()             # 예측도 구간도 내지 않는다
+    assert "inf" in out.iloc[3]["warnings"]
+    alone = predict_batch(model, good.iloc[[0, 5]])
+    numeric = [c for c in out.columns if c.endswith(("_pred", "_lower_90", "_upper_90"))]
+    assert len(numeric) == 6
+    pd.testing.assert_frame_equal(out.iloc[[0, 5]][numeric], alone[numeric])
+
+
+def test_load_module1_rejects_batches_without_a_real_label(tmp_path):
+    """정답이 비었거나 대치한 값(예전 Module 1 출력)이면 학습을 멈추고 어느 배치인지 알려 준다."""
+    raw = pd.read_csv(C.M1_BATCHES)
+    assert len(load_module1()) == len(raw)    # 현 데이터는 정답 결측이 없다
+
+    empty = raw.copy()
+    empty.loc[0, "ni_recovery_pct"] = np.nan
+    empty.loc[0, "imputed_ni_recovery_pct"] = True
+    filled = raw.copy()                       # 값은 채워져 있고 플래그만 켜진 파일
+    filled.loc[[1, 2], "imputed_co_recovery_pct"] = True
+    for name, frame, count in (("empty", empty, 1), ("filled", filled, 2)):
+        path = tmp_path / f"{name}.csv"
+        frame.to_csv(path, index=False)
+        with pytest.raises(ValueError, match=f"정답\\)이 없는 배치 {count}건: {raw['batch_id'].iloc[0 if count == 1 else 1]}"):
+            load_module1(path)
+
+
 def test_mix_materials_weighted_average():
     a = {c: 10.0 for c in C.COMPOSITION} | {"grade": "A"}
     b = {c: 20.0 for c in C.COMPOSITION} | {"grade": "C", "ni_pct": None}

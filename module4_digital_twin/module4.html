@@ -399,11 +399,12 @@ const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 // 이 규칙은 warnings 키가 없는 입력(schema 1.0 구버전 · 아래 테스트 시나리오)에만 쓴다.
 const USE_TEMP_WARN_RULES = true;
 // Module 3 경고 문구의 첫 단어 → 화면 경고 코드 (온도 경고면 온도 게이지도 강조한다)
-const M3_WARN_CODE = [['온도', 'W-TEMP'], ['황산', 'W-ACID'], ['시간', 'W-TIME'], ['원료', 'W-FEED'], ['원가', 'W-COST']];
+const M3_WARN_CODE = [['온도', 'W-TEMP'], ['황산', 'W-ACID'], ['시간', 'W-TIME'], ['원료', 'W-FEED'], ['원가', 'W-COST'], ['성분', 'W-IMPUTE']];
 const m3WarnCode = (text) => (M3_WARN_CODE.find(([p]) => text.startsWith(p)) ?? [null, 'W-M3'])[1];
 // 데이터 밖 조건 경고인지. 입력 경고(W-INPUT)와 원가 기준 초과(W-COST)는 아니다 —
 // 원가 경고는 "비싸다"는 표시일 뿐 데이터 밖 조건이 아니라서, 화면 상태(초록 · 주황)와 공정 실행을 바꾸지 않는다
-const isDataWarn = (w) => w.code !== 'W-INPUT' && w.code !== 'W-COST';
+// 실측이 아닌 성분값 알림(W-IMPUTE, Module 3 "성분 …")도 같다 — 결과 카드 아래 안내문에만 보여준다
+const isDataWarn = (w) => w.code !== 'W-INPUT' && w.code !== 'W-COST' && w.code !== 'W-IMPUTE';
 const WARN_THRESHOLDS = { acid_l: [421.2, 1488.8], temp_c: [40.8, 94.6], time_hr: [1.06, 7.96], minSimilar: 2 };
 const WARN_TEXT = { acid_l: ['W-ACID', '황산량', 'L'], temp_c: ['W-TEMP', '온도', '℃'], time_hr: ['W-TIME', '시간', 'hr'] };
 // 데이터 사전 정상 범위 (범위 밖 원료 강조용). 불순물(Cu · Fe · Al)은 적을수록 좋으므로 상한만 본다
@@ -2104,7 +2105,7 @@ function renderCard(vm) {
       const n = p[key], raw = pr?.[key] && typeof pr[key] === 'object' ? pr[key] : {};
       const all = [n.mean, n.low, n.high].every(isNum);
       return `<div class="rec"><div class="top"><span>${label}</span><b>${show(raw.mean ?? n.mean, (x) => f1(x) + '%')}</b></div>
-        <div class="ci">90% 구간 ${show(raw.low ?? n.low, f1)} ~ ${show(raw.high ?? n.high, f1)}</div>${all ? intervalBar(n, vm.target[key]) : ''}</div>`;
+        <div class="ci">90% 구간 (μ ± 1.645σ) ${show(raw.low ?? n.low, f1)} ~ ${show(raw.high ?? n.high, f1)}</div>${all ? intervalBar(n, vm.target[key]) : ''}</div>`;
     };
     parts.push(sec('예상 회수율', pr ? metal('ni', 'Ni') + metal('co', 'Co') : `<div>${show(vm.predictionRaw)}</div>`));
   }
@@ -2120,7 +2121,8 @@ function renderCard(vm) {
     parts.push(sec(`${over ? '⚠ ' : ''}예상 원가 · 가정 단가`, over + (vm.economics ? econBlock(vm.economics) : '')));
   }
   if (vm.isOk) {
-    const conf = vm.confidence ? CONF_KO[vm.confidence] ?? vm.confidence : '-';
+    // 입력 JSON 의 값이 그대로 innerHTML 에 들어가므로 이스케이프한다 (정해진 3종이 아닌 값도 글자로만 보인다)
+    const conf = vm.confidence ? esc(Object.hasOwn(CONF_KO, vm.confidence) ? CONF_KO[vm.confidence] : vm.confidence) : '-';
     const sim = vm.similarRaw != null ? ` — 유사 과거 배치 ${show(vm.similarRaw)}건` : '';
     parts.push(`<div class="sec"><div class="row"><span>신뢰도</span><b>${conf}${sim}</b></div></div>`);
   }
@@ -2134,6 +2136,8 @@ function renderCard(vm) {
   // 목표 달성 불가는 근접 조건 수치가 든 Module 3 message 대신 고정 문구 (명세 v5 D5)
   const msg = s === 'INFEASIBLE' ? INFEASIBLE_MESSAGE : vm.message;
   if (msg) notes.push(esc(msg));
+  const imputed = vm.warnings.filter((w) => w.code === 'W-IMPUTE');
+  if (imputed.length) notes.push('⚠ ' + imputed.map((w) => esc(w.text)).join('<br>⚠ '));
   if (vm.inputWarnings.length) notes.push('입력 경고: ' + vm.inputWarnings.map((w) => esc(w.text)).join(', '));
   if (notes.length) parts.push(`<div class="note">${notes.join('<br>')}</div>`);
   card.innerHTML = parts.join('');

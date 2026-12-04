@@ -26,6 +26,16 @@ def _dev_notice(recipe: Recipe) -> list[str]:
     return []
 
 
+def _fallback_notice(recipe: Recipe) -> list[str]:
+    """요청한 알고리즘이 해를 찾지 못해 전체 격자로 다시 확인한 결과면 그 사실 1줄."""
+    fallback = recipe.meta.get("fallback")
+    if not fallback:
+        return []
+    return [
+        f"  ※ {fallback['from']} 탐색은 조건을 찾지 못했다 — 전체 격자로 다시 확인한 결과"
+    ]
+
+
 def _pred_line(recipe: Recipe) -> str:
     ni, co = recipe.prediction["ni"], recipe.prediction["co"]
     return (
@@ -112,7 +122,7 @@ def format_card(recipe: Recipe) -> str:
         ]
 
     lines += [f"  ⚠ {w}" for w in recipe.warnings]
-    return "\n".join(lines + _dev_notice(recipe))
+    return "\n".join(lines + _fallback_notice(recipe) + _dev_notice(recipe))
 
 
 def write_json(recipe: Recipe, path: str | Path) -> None:

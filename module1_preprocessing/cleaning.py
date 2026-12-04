@@ -1,18 +1,22 @@
 """Module 1 — 데이터 정제.
 
 소유자: P1  (이 파일은 P1만 수정한다)
-계약: docs/INTERFACE.md
+계약: 이 파일의 COLUMN_MAP · FEATURE_COLS · TARGET_COLS 가 다른 모듈과의 약속이다
+      (docs/INTERFACE.md 는 만들지 않았다)
 
-원본 424행 × 16컬럼을 학습 가능한 형태로 정제한다.
+원본 424행 × 16컬럼을 학습 가능한 형태로 정제한다. 결과는 420행 × 33컬럼이다
+(원본 16 + sentinel_ 4 + imputed_ 13).
 
 처리 내역
 ---------
 1. 컬럼명 영문 snake_case 변환 (COLUMN_MAP)
 2. 완전 동일 행 제거 4건 → 420행
-3. 분석일자 6종 포맷 → datetime (결측 22건은 NaT 유지)
+3. 분석일자 6종 포맷 → datetime (결측 21건은 NaT 유지 — 원본 22건 중 1건은 중복 행)
 4. 원료등급 12종 표기 → A / B / C
 5. 센티널 9건 → NaN + sentinel_<col> 플래그
-6. 결측 316칸 대치 + imputed_<col> 플래그
+6. 결측 291칸에 imputed_<col> 플래그 — 성분 211칸은 등급별 중앙값으로 대치,
+   공정 조건 80칸(황산 2 · 온도 40 · 시간 38)은 대치하지 않고 NaN 유지.
+   회수율(정답)도 대치하지 않는다 (현 데이터에는 결측 0칸)
 7. 표준화는 standardize() 로 분리 (학습 데이터로만 fit)
 
 배치ID·분석일자는 데이터에 보존하되 FEATURE_COLS 에서 제외한다.
@@ -125,7 +129,8 @@ def drop_duplicate_rows(df: pd.DataFrame) -> pd.DataFrame:
 def parse_dates(series: pd.Series) -> pd.Series:
     """6종 포맷을 순서대로 시도해 datetime 으로 변환한다.
 
-    어느 포맷에도 맞지 않으면 NaT 로 남긴다 (원본 결측 22건 포함).
+    어느 포맷에도 맞지 않거나 값이 비어 있으면 NaT 로 남긴다. 현 데이터에서 NaT 는
+    모두 원래 비어 있던 칸이다 (원본 22건, 중복 제거 뒤 21건).
     """
     raw = series.astype("string").str.strip()
     out = pd.Series(pd.NaT, index=series.index, dtype="datetime64[ns]")
@@ -167,12 +172,15 @@ def mask_sentinels(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def impute(df: pd.DataFrame, strategy: str = "grade_median") -> pd.DataFrame:
-    """결측을 채우고 imputed_<col> 플래그를 추가한다.
+    """성분의 결측을 채우고, 결측이던 모든 칸에 imputed_<col> 플래그를 추가한다.
+
+    채우는 대상은 성분 7개뿐이다 (현 데이터 211칸). 공정 조건과 회수율은 채우지 않고
+    NaN 으로 둔다 (아래 ⚠ 두 개).
 
     strategy
     --------
     grade_median : 같은 원료등급(A/B/C) 내 중앙값. 기본값.
-        등급이 성분 분포를 규정하므로(Ni 함량 평균 A 24.31 / B 18.14 / C 12.25)
+        등급이 성분 분포를 규정하므로(정제본 Ni 함량 평균 A 24.31 / B 18.17 / C 12.25)
         전체 중앙값으로 채우면 A급 결측이 하향 왜곡된다.
 
     ⚠ 공정 변수(PROCESS_COLS)는 대치하지 않는다. 등급은 원료의 성질이고 공정 조건은
@@ -180,11 +188,16 @@ def impute(df: pd.DataFrame, strategy: str = "grade_median") -> pd.DataFrame:
       Kruskal-Wallis p = 0.288 / 0.846 / 0.975 로 등급 간 차이 없음). 결측은 NaN 으로
       두고 imputed_<col> 플래그만 남긴다.
 
+    ⚠ 회수율(TARGET_COLS)도 대치하지 않는다. 회수율은 모델이 맞혀야 할 정답이라, 중앙값으로
+      채우면 만들어 낸 값이 학습 정답으로 쓰인다. 결측은 NaN 으로 두고 imputed_<col>
+      플래그만 남긴다 — Module 2 는 정답이 없는 배치가 있으면 학습을 멈춘다
+      (module2_prediction/data.py). 현 데이터에는 회수율 결측이 없다.
+
     ⚠ 중앙값은 입력 전체 행으로 계산한다. 학습/검증을 나눠 쓸 때는 imputed_ 플래그로
       되돌린 뒤 학습 구간만으로 다시 대치해야 한다. 그러지 않으면 검증 구간 정보가
       학습용 대치값에 섞인다.
     median / mean : 전체 중앙값 / 평균
-    drop         : 결측이 있는 행을 제거 (420 → 200행)
+    drop         : 결측이 있는 행을 제거 (420 → 209행)
     """
     if strategy not in IMPUTE_STRATEGIES:
         raise ValueError(f"strategy 는 {IMPUTE_STRATEGIES} 중 하나여야 한다")
@@ -200,8 +213,9 @@ def impute(df: pd.DataFrame, strategy: str = "grade_median") -> pd.DataFrame:
         return out.loc[keep].reset_index(drop=True)
 
     for col in numeric:
-        if col in PROCESS_COLS:
-            continue  # 공정 조건은 추정 근거가 없어 NaN 으로 둔다 (플래그는 위에서 기록됨)
+        if col in PROCESS_COLS or col in TARGET_COLS:
+            # 공정 조건은 추정 근거가 없고, 회수율은 정답이라 채우지 않는다 (플래그는 위에서 기록됨)
+            continue
         if not out[col].isna().any():
             continue
         if strategy == "grade_median":
@@ -240,8 +254,10 @@ def standardize(train: pd.DataFrame, *others: pd.DataFrame):
     그쪽 분포 정보가 학습에 새어 들어간다(data leakage).
 
     트리 기반 모델(RandomForest·XGBoost·LightGBM)은 분기 기준이 크기에
-    무관하므로 표준화가 필요 없다. 선형 기준선 비교와 스펙 요구사항
-    (「2. 최종 결과물」의 "데이터 정규화/표준화 코드") 때문에 구현한다.
+    무관하므로 표준화가 필요 없고, 선형 모델에는 필요하다. Module 2 의 최종 모델
+    (Ridge)은 자체 Pipeline 의 StandardScaler 로 같은 원칙(학습 데이터로만 fit)을
+    적용하므로 이 함수를 호출하지 않는다. 이 함수는 스펙 요구사항
+    (「2. 최종 결과물」의 "데이터 정규화/표준화 코드")에 맞춰 둔 독립 기능이다.
 
     Returns
     -------
@@ -288,6 +304,9 @@ def main() -> None:
     kept = sum(int(cleaned[f"imputed_{c}"].sum()) for c in PROCESS_COLS)
     print(f"대치된 칸       : {filled}칸 (성분, 등급별 중앙값)")
     print(f"결측 유지       : {kept}칸 (공정 조건, 대치하지 않음)")
+    no_label = int(cleaned[TARGET_COLS].isna().any(axis=1).sum())
+    if no_label:
+        print(f"정답 결측       : {no_label}행 (회수율, 대치하지 않음 — 학습에 쓸 수 없다)")
     print(f"날짜 파싱 실패  : {int(cleaned['analysis_date'].isna().sum())}건 (원본 결측)")
     print(f"등급 분포       : {cleaned['grade'].value_counts().to_dict()}")
     remaining = int(cleaned[FEATURE_COLS + TARGET_COLS].isna().sum().sum())

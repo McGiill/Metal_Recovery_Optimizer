@@ -7,6 +7,11 @@
 요청마다 joblib.load() 를 다시 하면 7.8MB 를 매번 디스크에서 읽게 된다.
 응답 본문은 module3_optimization.problem.Recipe.to_dict() 그대로다 —
 스키마는 거기서 관리하고 여기서는 손대지 않는다.
+
+경로는 두 종류다 (명세 #8 "회수율을 예측하고 최적 레시피를 추천").
+    /recommend  원료 → 추천 레시피 + 그 레시피의 예상 회수율
+    /predict    원료 + 공정 조건 → 그 조건의 예상 회수율 (module3_optimization.recommend.predict_at)
+둘은 같은 예측기 · 같은 구간을 쓴다. /recommend 가 준 레시피를 /predict 에 넣으면 같은 값이 나온다.
 """
 
 from __future__ import annotations
@@ -25,7 +30,12 @@ from module3_optimization.config import load_config  # noqa: E402
 from module3_optimization.domain import build_domains  # noqa: E402
 from module3_optimization.predictors import build_predictor  # noqa: E402
 from module3_optimization.problem import InputError  # noqa: E402
-from module3_optimization.recommend import feed_from_row, load_batches, recommend  # noqa: E402
+from module3_optimization.recommend import (  # noqa: E402
+    feed_from_row,
+    load_batches,
+    predict_at,
+    recommend,
+)
 
 S: dict = {}
 
@@ -71,6 +81,20 @@ class Request(BaseModel):
     target: Target | None = None
 
 
+class Process(BaseModel):
+    """공정 조건 3개. 탐색 범위(황산 400~1500 L · 온도 40~95 ℃ · 시간 1~8 hr) 밖 값도 받는다 —
+    예측 모델 학습 범위 밖이면 응답의 in_training_range 가 false 이고 경고가 붙는다."""
+
+    acid_l: float = Field(gt=0, le=3000, examples=[1400.0], description="황산 투입량 L")
+    temp_c: float = Field(gt=0, le=150, examples=[91.0], description="침출 온도 ℃")
+    time_hr: float = Field(gt=0, le=16, examples=[5.0], description="침출 시간 hr")
+
+
+class PredictRequest(BaseModel):
+    feed: Feed
+    process: Process
+
+
 def _run(feed: dict, target: Target | None) -> dict:
     tgt = {k: v for k, v in (target.model_dump() if target else {}).items() if v is not None}
     try:
@@ -96,6 +120,17 @@ def health() -> dict:
 def list_batches() -> list[dict]:
     cols = [c for c in ("batch_id", "grade", "ni_pct", "co_pct", "feed_kg") if c in S["batches"]]
     return S["batches"][cols].to_dict("records")
+
+
+@app.post("/predict", summary="원료와 공정 조건을 직접 넣어 회수율 예측")
+def post_predict(req: PredictRequest) -> dict:
+    try:
+        return predict_at(
+            req.feed.model_dump(), req.process.model_dump(),
+            cfg=S["cfg"], predictor=S["predictor"],
+        )
+    except InputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/recommend", summary="원료를 직접 넣어 레시피 추천")

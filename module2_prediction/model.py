@@ -1,7 +1,8 @@
 """Module 2 — 예측 모델 인터페이스.
 
 소유자: P3  (이 파일은 P3만 수정한다)
-계약: docs/INTERFACE.md  ★ predict() 시그니처는 P4·P5가 의존한다. 변경 금지.
+계약: 이 파일의 predict() 시그니처  ★ P4·P5가 의존한다. 변경 금지.
+      (docs/INTERFACE.md 는 만들지 않았다)
 
 입력 X: FEATURE_COLS 11개(원본 단위). grade 열은 선택(결측 대치에만 사용).
 공정 변수 결측 정책

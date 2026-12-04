@@ -23,8 +23,20 @@ def load_module1(path=C.M1_BATCHES) -> pd.DataFrame:
     missing = set(flags + C.FEATURE_COLS + C.TARGETS) - set(df.columns)
     if missing:
         raise ValueError(f"Module 1 출력에 필요한 열이 없음: {sorted(missing)}")
-    if df[C.TARGETS].isna().any().any():
-        raise ValueError("타깃 결측이 있음")
+    # 회수율은 정답이다. 비어 있거나 대치한 값(imputed_<정답> 플래그)이면 학습 · 평가에 쓸 수 없다.
+    # 예전 Module 1 은 정답 결측도 중앙값으로 채웠다 — 그렇게 만든 파일의 값이 정답 행세를 하지
+    # 않도록 플래그도 본다.
+    no_label = df[C.TARGETS].isna().any(axis=1)
+    for target in C.TARGETS:
+        if f"imputed_{target}" in df:
+            no_label |= df[f"imputed_{target}"].astype(bool)
+    if no_label.any():
+        ids = df.loc[no_label, "batch_id"].astype(str).tolist()
+        shown = ", ".join(ids[:5]) + (" …" if len(ids) > 5 else "")
+        raise ValueError(
+            f"회수율(정답)이 없는 배치 {len(ids)}건: {shown} — 실측값을 넣거나 그 행을 빼고 "
+            "다시 실행한다 (대치한 값은 정답으로 쓰지 않는다)"
+        )
 
     df["grade"] = df["grade"].astype(str)
     df["batch_seq"] = df["batch_id"].str.extract(r"(\d+)$")[0].astype(int)

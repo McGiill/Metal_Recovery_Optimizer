@@ -152,8 +152,10 @@ with right:
         # Module 3 경고 (schema 1.1) 는 첫 단어로 종류를 가른다. 3D 화면과 같은 규칙:
         # 공정 조건(황산 · 온도 · 시간) 경고는 공정 대기, 원료 경고만 있으면 공정은 돈다.
         # "원가 …"(배치 원가 기준 초과)는 데이터 밖 조건이 아니므로 아래 원가 칸에서 따로 보여 준다
+        # "성분 …"(실측이 아닌 성분값)도 알림이라 데이터 밖 조건으로 세지 않고 따로 보여 준다
         cost_warn = [w for w in r.get("warnings") or [] if w.startswith("원가")]
-        range_warn = [w for w in r.get("warnings") or [] if not w.startswith("원가")]
+        imputed_warn = [w for w in r.get("warnings") or [] if w.startswith("성분")]
+        range_warn = [w for w in r.get("warnings") or [] if not w.startswith(("원가", "성분"))]
         if range_warn:
             process_warn = any(not w.startswith("원료") for w in range_warn)
             st.warning(
@@ -161,6 +163,11 @@ with right:
                  if process_warn else
                  "**원료가 학습 범위 밖** — 예측 신뢰도가 낮다 (3D 공정은 시연한다)")
                 + "\n\n" + "\n".join(f"- {w}" for w in range_warn)
+            )
+        if imputed_warn:
+            st.warning(
+                "**실측이 아닌 성분값** — 추천과 신뢰도는 그대로다 (이 경고는 3D 공정을 멈추지 않는다)\n\n"
+                + "\n".join(f"- {w}" for w in imputed_warn)
             )
         c = st.columns(4)
         c[0].metric("황산", f"{r['recipe']['acid_l']:,} L")

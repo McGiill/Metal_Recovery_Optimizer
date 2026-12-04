@@ -8,7 +8,13 @@ from module3_optimization.domain import build_domains
 from module3_optimization.optimizers import GridSearch
 from module3_optimization.predictors import MockAnalyticPredictor
 from module3_optimization.problem import InputError, Problem
-from module3_optimization.recommend import feed_from_row, recommend
+from module3_optimization.recommend import (
+    feed_from_row,
+    main,
+    predict_at,
+    recommend,
+    recommend_all,
+)
 from module3_optimization.tests.conftest import unit_config
 from module3_optimization.tests.test_domain import synthetic_train
 
@@ -104,10 +110,82 @@ def test_infeasible_returns_closest_with_shortfall(cfg_nodomain, feed_c):
 
 
 def test_impossible_target_is_infeasible(cfg_nodomain, feed_a):
+    # 100% 는 받을 수 있는 가장 높은 목표다 (가짜 모델의 판정값은 최대 97.5%)
     r = recommend(
-        feed_a, target={"ni_recovery_pct": 120.0}, cfg=cfg_nodomain, algo="grid_coarse"
+        feed_a, target={"ni_recovery_pct": 100.0}, cfg=cfg_nodomain, algo="grid_coarse"
     )
     assert r.status == "infeasible"
+
+
+@pytest.mark.parametrize(
+    "bad", [float("nan"), None, float("inf"), -5.0, 150.0, "95", True]
+)
+def test_invalid_target_is_rejected(cfg_nodomain, feed_a, bad):
+    """NaN · None 은 목표 제약을 조용히 끈다 (달성 불가 원료가 ok 로 나온다). 0~100 밖의 값과
+    문자열은 뜻이 없다. 모두 입력 단계에서 거절한다."""
+    with pytest.raises(InputError, match="목표 입력 오류"):
+        recommend(feed_a, target={"co_recovery_pct": bad}, cfg=cfg_nodomain)
+    with pytest.raises(InputError, match="ni_recovery_pct"):
+        Problem.from_config(feed_a, cfg_nodomain, target={"ni_recovery_pct": bad})
+
+
+def test_target_bounds_are_accepted(cfg_nodomain, feed_a):
+    r = recommend(
+        feed_a, target={"ni_recovery_pct": 0, "co_recovery_pct": 0.0}, cfg=cfg_nodomain
+    )
+    assert r.status == "ok" and r.target == {"ni_recovery_pct": 0, "co_recovery_pct": 0.0}
+
+
+def test_invalid_target_in_config_stops_before_running(
+    tmp_path, cfg_nodomain, feed_a, capsys
+):
+    """--ni-min nan 처럼 설정으로 들어온 목표도 같다. 일괄 실행은 배치마다 건너뛰지 않고 멈춘다."""
+    cfg_nodomain["targets"]["ni_recovery_pct"] = float("nan")
+    with pytest.raises(InputError, match="목표 입력 오류"):
+        recommend_all(pd.DataFrame([feed_a]), cfg=cfg_nodomain)
+
+    path = tmp_path / "feed.json"
+    path.write_text(json.dumps(feed_a), encoding="utf-8")
+    assert main(["--feed", str(path), "--ni-min", "nan"]) == 2
+    assert "목표 입력 오류" in capsys.readouterr().err
+
+
+# ── 전체 격자가 아닌 알고리즘이 해를 못 찾았을 때 ───────────
+
+
+def test_search_miss_is_rechecked_with_the_full_grid(cfg_nodomain, feed_a, feed_c):
+    """무작위 20회는 실행 가능 조건(격자의 1% 미만)을 못 찾는다. "못 찾았다"를 "달성 불가"로
+    답하지 않고 전체 격자로 확인한다 — 결과는 Grid 와 같고, 다시 확인했다는 기록이 남는다."""
+    grid = recommend(feed_a, cfg=cfg_nodomain)
+    assert grid.status == "ok" and "fallback" not in grid.meta
+    r = recommend(feed_a, cfg=cfg_nodomain, algo="random", budget=20, seed=0)
+    assert (r.status, r.recipe, r.prediction) == (
+        grid.status,
+        grid.recipe,
+        grid.prediction,
+    )
+    assert r.meta["algorithm"] == "grid"
+    assert r.meta["fallback"] == {
+        "from": "random",
+        "to": "grid",
+        "reason": "no_feasible_found",
+        "n_evals": 20,
+    }
+    assert r.meta["n_evals"] == 20 + grid.meta["n_evals"]
+    assert "전체 격자로 다시 확인" in report.format_card(r)
+    assert "전체 격자로 다시 확인" not in report.format_card(grid)
+
+    # 정말 달성 불가인 원료는 그대로 infeasible 이고, 가장 근접한 조건은 전체 격자 기준이다
+    bad = recommend(feed_c, cfg=cfg_nodomain, algo="random", budget=20, seed=0)
+    truth = recommend(feed_c, cfg=cfg_nodomain)
+    assert bad.status == "infeasible" and bad.meta["fallback"]["from"] == "random"
+    assert (bad.recipe, bad.shortfall) == (truth.recipe, truth.shortfall)
+
+
+def test_search_hit_is_not_rechecked(cfg_nodomain, feed_a):
+    r = recommend(feed_a, cfg=cfg_nodomain, algo="random", budget=3000, seed=0)
+    assert r.status == "ok" and r.meta["algorithm"] == "random"
+    assert "fallback" not in r.meta and r.meta["n_evals"] == 3000
 
 
 def test_extreme_feed_is_out_of_domain(cfg, feed_a, domains):
@@ -214,6 +292,125 @@ def test_feed_from_row_turns_nan_into_none(feed_a):
     row = pd.Series({**feed_a, "co_pct": float("nan"), "grade": "A"})
     feed = feed_from_row(row)
     assert feed["co_pct"] is None and feed["grade"] == "A"
+
+
+# ── 실측이 아닌 성분값 경고 ─────────────────────────────
+
+
+def test_feed_from_row_marks_imputed_composition(feed_a):
+    """정제본의 imputed_<성분> 플래그가 켜진 열을 feed["imputed"] 에 담는다. 공정 열 플래그는 아니다."""
+    flags = {
+        "imputed_ni_pct": True,
+        "imputed_fe_pct": "True",  # CSV 를 문자열로 읽은 경우
+        "imputed_co_pct": False,
+        "imputed_cu_pct": float("nan"),
+        "imputed_temp_c": True,
+    }
+    assert feed_from_row(pd.Series({**feed_a, **flags}))["imputed"] == [
+        "ni_pct",
+        "fe_pct",
+    ]
+    assert "imputed" not in feed_from_row(pd.Series(feed_a))
+
+
+def test_imputed_composition_adds_a_notice_and_keeps_the_recommendation(
+    cfg_nodomain, feed_a
+):
+    """채운 성분값으로 추천했으면 "성분 …" 경고 1건. 추천 · 예측 · 신뢰도는 바꾸지 않는다."""
+    plain = recommend(feed_a, cfg=cfg_nodomain)
+    r = recommend({**feed_a, "imputed": ["fe_pct", "ni_pct"]}, cfg=cfg_nodomain)
+    assert (r.status, r.recipe, r.prediction, r.confidence) == (
+        plain.status,
+        plain.recipe,
+        plain.prediction,
+        plain.confidence,
+    )
+    assert plain.warnings == []
+    (w,) = r.warnings
+    assert w.startswith("성분 Ni 함량 25% · Fe 불순물 0.8%는 실측값이 아닌")
+    assert f"⚠ {w}" in report.format_card(r)
+    # 모르는 열 이름 · 빈 목록은 경고를 만들지 않는다
+    for imputed in ([], ["temp_c"], None):
+        assert recommend({**feed_a, "imputed": imputed}, cfg=cfg_nodomain).warnings == []
+
+
+# ── 조건을 직접 넣는 예측 (명세 #8 "회수율을 예측") ─────────
+
+
+def test_predict_at_reproduces_the_recommendation(cfg_nodomain, feed_a, feed_c):
+    """추천과 같은 예측기 · 같은 구간을 쓴다 — 추천이 준 레시피를 넣으면 같은 값이 나온다."""
+    for feed in (feed_a, feed_c):  # 추천이 나오는 원료 · 달성 불가(가장 근접한 조건) 원료
+        rec = recommend(feed, cfg=cfg_nodomain)
+        out = predict_at(feed, rec.recipe, cfg=cfg_nodomain)
+        assert out["process"] == rec.recipe and out["prediction"] == rec.prediction
+        assert out["batch_id"] == rec.batch_id
+        assert out["meta"]["model_version"] == rec.meta["model_version"]
+        assert out["in_training_range"] and out["warnings"] == []
+        json.dumps(out, allow_nan=False)  # 표준 JSON
+
+
+def test_predict_at_takes_the_condition_as_given(cfg_nodomain, feed_a):
+    """조건을 고르지 않는다 — 목표에 못 미치는 약한 조건도 그대로 예측한다."""
+    weak = predict_at(
+        feed_a, {"acid_l": 500, "temp_c": 45, "time_hr": 1.5}, cfg=cfg_nodomain
+    )
+    strong = predict_at(
+        feed_a, {"acid_l": "1400", "temp_c": 90, "time_hr": 7}, cfg=cfg_nodomain
+    )
+    assert weak["process"] == {
+        "acid_l": 500,
+        "temp_c": 45,
+        "time_hr": 1.5,
+        "acid_per_feed": 5.0,
+    }
+    assert weak["prediction"]["ni"]["mean"] < 95.0 < strong["prediction"]["ni"]["mean"]
+    for out in (weak, strong):
+        for metal in ("ni", "co"):
+            p = out["prediction"][metal]
+            assert 0 <= p["low"] <= p["mean"] <= p["high"] <= 100
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"acid_l": None},
+        {"temp_c": float("nan")},
+        {"temp_c": float("inf")},
+        {"time_hr": 0},
+        {"acid_l": -10},
+        {"time_hr": "길게"},
+    ],
+)
+def test_predict_at_rejects_bad_process_values(cfg_nodomain, feed_a, bad):
+    process = {"acid_l": 1000, "temp_c": 80, "time_hr": 4, **bad}
+    with pytest.raises(InputError, match="공정 조건 입력 오류") as exc:
+        predict_at(feed_a, process, cfg=cfg_nodomain)
+    assert list(bad) == (exc.value.missing or exc.value.invalid)
+
+
+def test_predict_at_rejects_bad_feed(cfg_nodomain, feed_a):
+    feed_a["co_pct"] = None
+    with pytest.raises(InputError, match="원료 입력 오류"):
+        predict_at(feed_a, {"acid_l": 1000, "temp_c": 80, "time_hr": 4}, cfg=cfg_nodomain)
+
+
+def test_predict_at_flags_what_the_model_has_not_seen(cfg_nodomain, feed_a):
+    """학습 범위 밖 조건도 예측은 하되 표시한다. 채운 성분값 알림은 범위 표시와 별개다."""
+    process = {"acid_l": 1000, "temp_c": 95, "time_hr": 4}
+    out = predict_at(feed_a, process, cfg=cfg_nodomain, predictor=_RangeAwareMock())
+    assert not out["in_training_range"]
+    (w,) = out["warnings"]
+    assert w.startswith("온도 95 ℃는 예측 모델 학습 범위") and "검증 실험 권장" in w
+
+    inside = predict_at(
+        {**feed_a, "imputed": ["ni_pct"]},
+        {**process, "temp_c": 90},
+        cfg=cfg_nodomain,
+        predictor=_RangeAwareMock(),
+    )
+    assert inside["in_training_range"]
+    (w,) = inside["warnings"]
+    assert w.startswith("성분 Ni 함량 25%는 실측값이 아닌")
 
 
 # ── 예측 모델 학습 범위 경고 (DEVELOPMENT_PLAN 1단계) ───────

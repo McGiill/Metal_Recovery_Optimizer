@@ -119,6 +119,8 @@ def test_reports_no_solution_on_infeasible_feed(algo, cfg, feed_c):
         Problem.from_config(feed_c, cfg), budget=120, seed=0
     )
     assert not result.found and not result.history["feasible"].any()
+    # 격자의 일부만 봤다 — "없다"고 답하기 전에 recommend() 가 전체 격자로 확인한다
+    assert not result.exhaustive
 
 
 def test_recommend_runs_with_each_algorithm(algo, feed_a, feed_c):

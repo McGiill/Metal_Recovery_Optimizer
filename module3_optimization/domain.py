@@ -5,11 +5,14 @@
   - 표준화 공간에서 k-최근접 학습 배치까지의 평균 거리
   - 임계값 = 학습 배치끼리의 같은 거리(자기 자신 제외)의 percentile 백분위
   - 두 개를 쓴다
-      process: 결정 변수 + 원료 → 후보 공정 조건마다 판정 (Problem 의 domain 제약)
-      feed   : 원료 성분만     → 원료 자체가 범위 밖이면 recommend() 가 out_of_domain
+      process: 결정 변수 3축(황산 · 온도 · 시간), 85 백분위 → 후보 공정 조건마다 판정
+               (Problem 의 domain 제약). 열은 config.yaml 의 domain.columns 로 정하고,
+               비워 두면 결정 변수 + 원료를 쓴다
+      feed   : 원료 8축(성분 7개 + 투입량), 99 백분위 → 원료 자체가 범위 밖이면
+               recommend() 가 out_of_domain
 
-학습 데이터: 지금은 원본 최소 정리본(analysis/load_raw.py), P1 정제 데이터가 오면
-config.yaml 의 domain.source 를 processed 로 바꾼다.
+학습 데이터: P1 정제 데이터 (config.yaml 의 domain.source: processed, domain.path).
+domain.source 를 raw_minimal 로 두면 원본 최소 정리본(analysis/load_raw.py)을 쓴다.
 """
 
 from __future__ import annotations

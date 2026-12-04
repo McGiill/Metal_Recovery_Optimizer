@@ -57,4 +57,6 @@ class GridSearch:
             algorithm=self.name
             if self.step_key == "unit"
             else f"{self.name}:{self.step_key}",
+            # 성긴 격자는 현장 단위 격자의 일부만 본다
+            exhaustive=self.step_key == "unit",
         )
