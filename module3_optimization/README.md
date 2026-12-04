@@ -4,7 +4,7 @@
 > 상태 (2026-11-18): 실제 예측 모델(`predictor.type: real`)로 동작. 입력은 모듈 1 정제본, 적용 범위 판정은 결정 변수 3축·85 백분위, σ 는 조건별 값이다. 예측값이 계산되지 않은 후보는 제외한다. 아래 본문의 '가짜 모델' 서술은 개발 단계 기록이다. 아래 결정은 진행하면서 바뀔 수 있으며, 바뀌면 [9. 결정 기록](#9-결정-기록)에 남긴다.
 > **2026-12-01 기본 동작 변경 (팀 결정, P1 반영):** ① 추천 기준이 황산 최소 → **이익 최대**(회수 금속 가치 − 원가 최대, `economics.objective: profit_max`. 같은 날 원가 최소로 먼저 바꿨다가 정정) ② 목표를 지키는 후보 중 **예측 모델 학습 범위 안 조건을 먼저** 고른다(`model_range.mode: prefer`) ③ 배치 원가가 **₩250,000**을 넘으면 경고를 붙인다(`economics.cost_warning_krw_per_batch`). 설명은 [3.2 목표 함수](#32-목표-함수) · [4.3 출력 JSON](#43-출력-json).
 > **2026-12-04 개발 마무리:** ① 추천 1건 1.2초 → 약 0.3초 (결과는 그대로, [3.8 실행 속도](#38-실행-속도)) ② 탐색형 알고리즘 3종과 비교 실험 ([3.6](#36-알고리즘)) ③ 다목적 최적화 · 파레토 ([3.7](#37-다목적-보너스)) ④ 현장 적용성 근거 표 · 그림 (`analysis/evidence.py` → [`docs/figures/p4_evidence.md`](../docs/figures/p4_evidence.md)). 보고서용 서술은 [`REPORT.md`](../REPORT.md) 5장에 있다.
-> 참고: `MODULE3_OPTIMIZATION_SPEC.md`, `MODULE3_INDEPENDENT_WORK.md`, `PROJECT_PLAN.md`
+> 참고: [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) · [COST_BASED_OPTIMIZATION.md](COST_BASED_OPTIMIZATION.md) · [P4_OVERVIEW.md](P4_OVERVIEW.md) · [P5_HANDOFF.md](P5_HANDOFF.md). 초기 기획 문서(`MODULE3_OPTIMIZATION_SPEC.md` · `MODULE3_INDEPENDENT_WORK.md` · `PROJECT_PLAN.md`)는 저장소에 없다.
 
 ---
 
@@ -62,7 +62,7 @@
                        u ∈ U  (박스 · 비율 · 현장 단위 · 적용 범위)
             학습 범위 안 후보가 있으면 그 안에서 먼저 고른다 (아래 "학습 범위 안 우선")
 
-해 없음:    ① 목표 미달량 합  max(0, 95−μ_Ni) + max(0, 90−μ_Co)  최소
+해 없음:    ① 목표 미달량 합  max(0, 95−판정값_Ni) + max(0, 90−판정값_Co)  최소   (판정값 = μ − z·σ)
             ② 같으면 비용 최소             → status = "infeasible"
 ```
 
@@ -396,7 +396,7 @@ module3_optimization/
 | 정답 검증 (해석 모델) | Grid 결과가 이분 탐색 정답과 격자 간격 이내 |
 | 알고리즘 일관성 | Grid · Optuna · GA 최적 비용 차이 작음 |
 | 파레토 일관성 | 마진 = 0 지점이 단일목적 해와 일치 |
-| 달성 불가 | Ni ≥ 120 같은 목표에서 `infeasible` |
+| 달성 불가 | Ni ≥ 100 처럼 닿을 수 없는 목표에서 `infeasible` (100 을 넘는 목표는 입력 오류) |
 | 범위 밖 원료 | 극단 성분에서 `out_of_domain` |
 | 결정성 | 같은 seed → 같은 결과 |
 
@@ -411,7 +411,7 @@ module3_optimization/
 | 2026-10-10 | 목표 제약 + 황산 최소화, 달성 불가 시 사전식 | 시나리오 부합, λ 제거 | 확정 |
 | 2026-10-10 | z = 1.28 (판정) / 1.645 (표시) 분리 | 단측 90%와 양측 90% 구간은 다른 양 | 확정 |
 | 2026-10-10 | Grid를 현장 단위로 생성 | 9.3만 점도 빠르고 반올림 단계 제거 | 확정 |
-| 2026-10-10 | 다목적 = (안전 마진, 황산량) | Ni–Co r = 0.915 | 예측 표면 확인 후 확정 |
+| 2026-10-10 | 다목적 = (안전 마진, 황산량) | Ni–Co r = 0.916 | 예측 표면 확인 후 확정 |
 | 2026-10-10 | 원료 입력 결측은 거절 | 대치는 P1 영역, 추천 근거 왜곡 방지 | 팀 합의 전 |
 | 2026-10-11 | 비율 제약 2.35 ~ 16.16 L/kg | 원본 1~99 백분위 | P1 정제 후 재계산 |
 | 2026-10-11 | 가짜 모델을 가산형 포화 모델로 교체 | 곱셈형은 RMSE 4.3, 가산형 1.6~1.8 | 확정 |
@@ -440,7 +440,7 @@ module3_optimization/
 
 ## 10. 실행 방법
 
-원본 엑셀을 `data/raw/`에 둔다 (`--batch-id`, `--all`, 적용 범위 판정기가 사용). 저장소 루트에서 실행한다.
+Module 1 정제본(`data/processed/batches.csv`)과 Module 2 모델(`artifacts/recovery_model.joblib`)이 있어야 한다 — `--batch-id` · `--all` · 적용 범위 판정기가 정제본을, 예측기가 모델을 읽는다. 없으면 `python -m module1_preprocessing.cleaning`, `python -m module2_prediction.train` 을 먼저 돌린다. 저장소 루트에서 실행한다.
 
 ```bash
 python -m module3_optimization.recommend --batch-id BP-2025-0048          # 레시피 카드
