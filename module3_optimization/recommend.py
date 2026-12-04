@@ -102,6 +102,8 @@ def recommend(
         "n_evals": 0,
         "elapsed_ms": 0,
         "model_version": getattr(predictor, "name", type(predictor).__name__),
+        # prediction 의 low · high 를 만든 z (μ ± z·σ). 화면이 "1.645" 를 박아 두지 않고 이 값을 쓴다
+        "interval_z": get(cfg, "uncertainty.interval_z", 1.645),
         "config_hash": config_hash(cfg),
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
@@ -124,6 +126,8 @@ def recommend(
                     f"(거리 {dist:.2f} / 기준 {feed_domain.threshold:.2f}). "
                     "성분 재분석 또는 소규모 시험 후 데이터 추가를 권장합니다."
                 ),
+                # 채운 성분값 때문에 범위 밖으로 판정됐을 수 있다 — 추천이 없어도 알린다
+                warnings=imputed_warnings(clean, feed.get(IMPUTED_KEY)),
             )
 
     # 3. 최적화
@@ -166,7 +170,7 @@ def recommend(
             )
 
     # 5. 예측 구간 · 신뢰도 · 학습 범위 경고
-    z = get(cfg, "uncertainty.interval_z", 1.645)
+    z = meta["interval_z"]
     x_row = _feature_row(problem, row)
     similar = None
     if domain is not None:

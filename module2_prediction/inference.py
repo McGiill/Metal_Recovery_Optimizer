@@ -34,7 +34,10 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
         raise ValueError(mode)
     X = candidates.copy()
     for col in C.FEATURE_COLS:
-        X[col] = pd.to_numeric(X.get(col), errors="coerce")
+        # 일반 float64 · NaN 으로 맞춘다. 결측 허용 자료형(Float64 · Int64, pd.NA)을 그대로 두면
+        # 비교 결과에 NA 가 섞여 아래 마스크를 만들다가 배치 전체가 실패한다 (TypeError).
+        values = pd.to_numeric(X[col], errors="coerce") if col in X else np.nan
+        X[col] = pd.Series(values, index=X.index).astype("float64")
     # 행마다 파이썬 반복을 돌지 않는다 — Module 3 가 후보 9.3만 행을 한 번에 넘긴다.
     n = len(X)
     invalid = np.zeros(n, dtype=bool)

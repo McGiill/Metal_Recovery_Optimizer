@@ -217,6 +217,13 @@ with right:
         st.warning(r["message"])
         if r.get("shortfall"):
             st.caption(f"부족분 — Ni {r['shortfall'].get('ni', 0)}%p · Co {r['shortfall'].get('co', 0)}%p")
+        # 채운 성분값으로 판정했으면 추천이 없는 화면에도 알린다 — 성분을 분석해 다시 넣으면 판정이 달라질 수 있다
+        imputed_warn = [w for w in r.get("warnings") or [] if w.startswith("성분")]
+        if imputed_warn:
+            st.warning(
+                "**실측이 아닌 성분값** — 성분을 분석해 다시 넣으면 판정이 달라질 수 있다\n\n"
+                + "\n".join(f"- {w}" for w in imputed_warn)
+            )
 
 # ── 3D 디지털 트윈 ───────────────────────────────────────────────
 st.divider()

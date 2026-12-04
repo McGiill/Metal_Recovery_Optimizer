@@ -334,6 +334,44 @@ def test_imputed_composition_adds_a_notice_and_keeps_the_recommendation(
         assert recommend({**feed_a, "imputed": imputed}, cfg=cfg_nodomain).warnings == []
 
 
+def test_imputed_notice_stays_when_there_is_no_recommendation(
+    cfg, cfg_nodomain, feed_a, feed_c, domains
+):
+    """목표 달성 불가 · 범위 밖 원료에도 "성분 …" 알림을 남긴다 — 성분을 다시 분석하면 판정이 달라질 수 있다."""
+    bad = recommend({**feed_c, "imputed": ["co_pct"]}, cfg=cfg_nodomain)
+    assert bad.status == "infeasible"
+    (w,) = bad.warnings
+    assert w.startswith("성분 Co 함량 3%는 실측값이 아닌")
+
+    process, feed_dom = domains
+    far = recommend(
+        {**feed_a, "feed_kg": 900.0, "imputed": ["ni_pct"]},
+        cfg=cfg,
+        domain=process,
+        feed_domain=feed_dom,
+    )
+    assert far.status == "out_of_domain" and far.recipe is None
+    (w,) = far.warnings
+    assert w.startswith("성분 Ni 함량 25%는 실측값이 아닌")
+    assert f"⚠ {w}" in report.format_card(far)
+
+
+def test_interval_z_travels_with_the_result(cfg_nodomain, feed_a):
+    """prediction 의 low · high 를 만든 z 를 meta 에 싣는다. 화면 · 카드는 이 값으로 범위를 설명한다
+    (σ 가 보정된 값이 아니라서 "90% 구간"이라고 적지 않는다)."""
+    r = recommend(feed_a, cfg=cfg_nodomain)
+    assert r.meta["interval_z"] == 1.645
+    card = report.format_card(r)
+    assert "(μ ± 1.645σ 범위 " in card and "90% 구간" not in card
+
+    cfg_nodomain["uncertainty"]["interval_z"] = 2.0
+    wide = recommend(feed_a, cfg=cfg_nodomain)
+    assert wide.meta["interval_z"] == 2.0 and wide.recipe == r.recipe
+    assert wide.prediction["co"]["low"] < r.prediction["co"]["low"]
+    assert "(μ ± 2σ 범위 " in report.format_card(wide)
+    assert predict_at(feed_a, r.recipe, cfg=cfg_nodomain)["meta"]["interval_z"] == 2.0
+
+
 # ── 조건을 직접 넣는 예측 (명세 #8 "회수율을 예측") ─────────
 
 

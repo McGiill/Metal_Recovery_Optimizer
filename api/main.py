@@ -16,11 +16,15 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +60,28 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+def _json_safe(value):
+    """JSON 에 실을 수 없는 숫자(무한대 · NaN)를 글자로 바꾼다."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_, exc: RequestValidationError) -> JSONResponse:
+    """입력 검증 오류 → 422.
+
+    기본 처리기는 오류 내용에 입력값을 그대로 싣는다. JSON 숫자 1e309 처럼 무한대로 읽힌 값이 있으면
+    그 응답을 JSON 으로 바꾸다가 500 이 된다. 그런 값은 글자("inf")로 바꿔 422 를 지킨다.
+    """
+    detail = _json_safe(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 class Feed(BaseModel):

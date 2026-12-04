@@ -91,6 +91,31 @@ def test_predict_takes_any_condition_and_flags_the_unseen(api):
     assert not far["in_training_range"] and len(far["warnings"]) >= 3
 
 
+def test_validation_error_with_an_infinite_number_stays_422(api):
+    """JSON 숫자 1e309 는 무한대로 읽힌다. 검증 오류 내용에 그 값이 실려도 응답은 422 여야 한다
+    (종전에는 오류 응답을 JSON 으로 바꾸다가 500 이 됐다)."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.exceptions import RequestValidationError
+
+    assert json.loads('{"temp_c": 1e309}')["temp_c"] == float("inf")
+    with pytest.raises(ValidationError) as caught:
+        api.Process(acid_l=1000, temp_c=float("inf"), time_hr=4)
+    errors = caught.value.errors()
+    with pytest.raises(ValueError):  # 기본 처리 방식으로는 표준 JSON 으로 바꿀 수 없다
+        json.dumps(jsonable_encoder(errors), allow_nan=False)
+
+    loop = asyncio.new_event_loop()
+    try:
+        response = loop.run_until_complete(
+            api.invalid_request(None, RequestValidationError(errors))
+        )
+    finally:
+        loop.close()
+    assert response.status_code == 422
+    detail = json.loads(response.body)["detail"]
+    assert detail[0]["loc"][-1] == "temp_c" and detail[0]["input"] == "inf"
+
+
 def test_predict_rejects_bad_input(api):
     for bad in ({"acid_l": -1}, {"temp_c": 0}, {"time_hr": float("inf")}, {"acid_l": "많이"}):
         with pytest.raises(ValidationError):

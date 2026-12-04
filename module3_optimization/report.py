@@ -37,9 +37,12 @@ def _fallback_notice(recipe: Recipe) -> list[str]:
 
 
 def _pred_line(recipe: Recipe) -> str:
+    """예상 회수율과 예측 참고 범위(μ ± z·σ). σ 는 보정된 값이 아니라서 "90% 구간"이라고 적지 않는다."""
     ni, co = recipe.prediction["ni"], recipe.prediction["co"]
+    z = recipe.meta.get("interval_z")
+    label = f"μ ± {z:g}σ 범위" if isinstance(z, int | float) else "예측 참고 범위"
     return (
-        f"  예상 Ni {ni['mean']:.1f}% (90% 구간 {ni['low']:.1f}~{ni['high']:.1f})"
+        f"  예상 Ni {ni['mean']:.1f}% ({label} {ni['low']:.1f}~{ni['high']:.1f})"
         f" · Co {co['mean']:.1f}% ({co['low']:.1f}~{co['high']:.1f})"
     )
 

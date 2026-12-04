@@ -115,6 +115,25 @@ def test_predict_batch_survives_impossible_rows(df):
     pd.testing.assert_frame_equal(out.iloc[[0, 5]][numeric], alone[numeric])
 
 
+def test_predict_batch_accepts_nullable_dtypes(df):
+    """pandas 의 결측 허용 자료형(Float64 · Int64 · string, pd.NA)으로 들어와도 일반 자료형과 결과가 같다.
+
+    convert_dtypes() 를 거친 표는 비교 결과에 NA 가 섞여, 종전에는 배치 전체가 TypeError 로 실패했다.
+    """
+    dev, _ = split_dev_test(df)
+    model = RecoveryModel("ridge", "C", "F0").fit(dev, dev[C.TARGETS])
+    cand = dev[dev["process_complete"]].head(8)[["grade"] + C.FEATURE_COLS].copy()
+    cand.iloc[1, cand.columns.get_loc("time_hr")] = np.nan   # 필수 공정 값 누락 → invalid_input
+    cand.iloc[2, cand.columns.get_loc("acid_l")] = 5000      # 학습 범위 밖 → out_of_domain
+    plain = predict_batch(model, cand)
+    nullable = predict_batch(model, cand.convert_dtypes())
+    assert plain["status"].tolist()[1:3] == ["invalid_input", "out_of_domain"]
+    assert nullable["status"].tolist() == plain["status"].tolist()
+    assert nullable["warnings"].tolist() == plain["warnings"].tolist()
+    numeric = [c for c in plain.columns if c.endswith("_pred")]
+    pd.testing.assert_frame_equal(nullable[numeric], plain[numeric], check_dtype=False)
+
+
 def test_load_module1_rejects_batches_without_a_real_label(tmp_path):
     """정답이 비었거나 대치한 값(예전 Module 1 출력)이면 학습을 멈추고 어느 배치인지 알려 준다."""
     raw = pd.read_csv(C.M1_BATCHES)
