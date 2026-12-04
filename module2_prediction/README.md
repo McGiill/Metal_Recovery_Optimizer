@@ -1,6 +1,6 @@
 # Module 2 — 회수율 예측
 
-> 기준일 2026-11-30, 모델 버전 `p3-v0.2`.
+> 기준일 2026-11-30, 모델 버전 `p3-v0.2`. 2026-12-04 LIME 지역 설명 추가 (모델 · 평가 수치는 그대로).
 
 ## 실행
 
@@ -17,15 +17,16 @@ python -m pytest module2_prediction/tests -q
 |---|---|
 | 저장 모델 | `artifacts/recovery_model.joblib` |
 | 비교·평가표 | `data/processed/p3_prediction/` |
-| 평가 그림 | `docs/figures/p3_01~07_*.png` |
+| 평가 그림 | `docs/figures/p3_01~08_*.png` |
 | 전체 모델링 과정 | `notebooks/03_module2_prediction.ipynb` |
 
 ## 데이터와 평가 설계
 
-- Module 1의 420행을 사용한다. 전역 대치된 291칸은 검증 누수를 막기 위해 NaN으로 되돌리고 각 학습 fold 안에서 다시 대치한다.
+- Module 1의 420행을 사용한다. 전역 대치된 성분 211칸은 검증 누수를 막기 위해 NaN으로 되돌리고 각 학습 fold 안에서 다시 대치한다 (`imputed_` 표시는 291칸이고, 나머지 공정 조건 80칸은 Module 1에서부터 비어 있다).
 - 앞 365행은 개발 구간, 마지막 55행은 시험 구간이다. 개발 구간에서는 4-fold 확장 윈도 시간순 CV를 사용한다.
 - 시험 구간은 과거 분석에서 이미 본 자료이므로 외부 검증이 아닌 내부 참고 평가다.
 - 최종 정책 C는 공정변수가 모두 관측된 345행만 학습하며, 공정변수 결측 입력은 예측하지 않는다.
+- 회수율(정답)은 대치하지 않는다. 정답이 비었거나 대치된 값으로 표시된 배치가 있으면 `load_module1()`이 학습을 멈추고 배치 ID를 알린다 (현 데이터에는 없다).
 
 ## 파생변수와 Arrhenius 가정
 
@@ -87,13 +88,32 @@ arrhenius = exp(-(Ea/R) / (temp_c + 273.15))
 | 금속별 marginal | ±3.29 | ±3.94 | 84.1% | 87.8% |
 | Ni·Co joint | **±4.08** | **±4.65** | **91.0%** | **98.0%** |
 
-joint 구간은 두 금속을 동시에 판단할 때 사용한다. 이는 현재 데이터의 내부 보정 결과이며 미래 배치의 통계적 보장은 신규 데이터로 다시 확인해야 한다. `predict_batch()`는 정상 입력에만 90% joint 구간을 표시하고 학습 범위 밖 입력에는 경고와 NaN 구간을 반환한다.
+joint 구간은 두 금속을 동시에 판단할 때 사용한다. 이는 현재 데이터의 내부 보정 결과이며 미래 배치의 통계적 보장은 신규 데이터로 다시 확인해야 한다. `predict_batch()`는 정상 입력에만 90% joint 구간을 표시하고 학습 범위 밖 입력에는 경고와 NaN 구간을 반환한다. 입력 오류 행(필수 값 누락 · 0 이하 공정 값 · 무한대 등)은 `invalid_input`으로 표시하고 그 행만 예측하지 않는다 — 한 행 때문에 배치 전체가 실패하지 않는다.
 
 ## 변수 영향과 SHAP
 
 Permutation importance와 SHAP을 함께 저장한다. 시험 데이터의 평균 절대 SHAP 기준 상위 변수는 두 금속 모두 `temp_c`, `arrhenius`, `acid_l` 순이다. `temp_c`와 `arrhenius`는 강하게 연결되어 있으므로 기여도가 나뉘거나 서로 상쇄될 수 있다. SHAP은 예측 기여도이며 인과 효과가 아니다.
 
 SHAP 표·그림(`p3_06`, `p3_07`)은 `shap`이 설치된 환경(`requirements.txt`)에서만 만든다. Docker 런타임 이미지처럼 `shap`이 없으면 학습은 그대로 하고 이 단계만 건너뛴다.
+
+## LIME — 배치 하나의 예측 근거
+
+SHAP이 시험 구간 전체에서 어느 변수가 중요한지를 보여 준다면, LIME은 배치 하나의 예측을 그 배치 주변에서 선형식으로 근사해 "이 배치는 왜 이 값인가"를 설명한다 (`explain.py`의 `lime_tables`, `make_lime_figure`).
+
+| 산출물 | 내용 |
+|---|---|
+| `data/processed/p3_prediction/lime_values_test.csv` | 배치 × 금속 × 입력 변수별 기울기(`lime_weight`) · 기여도(`contribution`) · 지역 R²(`local_r2`) |
+| `data/processed/p3_prediction/lime_importance_test.csv` | 변수별 평균 절대 기여도 |
+| `docs/figures/p3_08_lime_local.png` | 예측 Ni 회수율이 가장 높은 배치와 가장 낮은 배치의 기여도 (Ni · Co) |
+
+- **대상:** 입력 11개가 모두 기록된 시험 배치 31건. 흔들 범위는 개발 구간 자료로 정한다.
+- **읽는 법:** `lime_weight`는 그 배치 근처에서 입력이 1 표준편차 커질 때 예측이 달라지는 양(%p), `contribution = lime_weight × z`는 평균적인 배치와 견줘 그 입력 때문에 예측이 달라진 양이다. 절편 + 기여도 합 = 선형 근사의 예측값이다.
+- **원본 입력 11개 단위로 설명한다.** 파생 변수와 회귀식을 통째로 블랙박스로 두므로, 온도를 흔들면 `arrhenius` 항도 함께 바뀐다. SHAP에서 `temp_c`와 `arrhenius`로 나뉘던 온도의 기여가 하나로 합쳐진다.
+- **결과:** 지역 R² 중앙값 Ni 0.94 · Co 0.97. 평균 절대 기여도 상위는 Ni가 `acid_l` 2.48 · `temp_c` 2.44 · `time_hr` 2.23 · `al_pct` 1.43, Co가 `temp_c` 2.92 · `acid_l` 2.37 · `al_pct` 2.17 · `time_hr` 1.96 (%p)이다. 온도 · 황산 · 시간은 예측을 올리고 불순물(Al · Cu · Fe)과 원료 투입량은 내리는 방향으로, SHAP의 결과와 같다.
+- **구간으로 나누지 않는다** (`discretize_continuous=False`). LIME 기본값처럼 입력을 사분위 구간으로 나누면 "temp_c > 82"처럼 읽기 쉽지만, 이 모델에서는 지역 R²가 0.4 안팎으로 떨어져 설명이 예측을 따라가지 못했다.
+- LIME 값도 예측 기여도이며 인과 효과가 아니다.
+
+LIME 표·그림은 `lime`이 설치된 환경(`requirements.txt`)에서만 만든다. 없으면 SHAP과 마찬가지로 이 단계만 건너뛴다. 테스트는 `tests/test_explain.py`.
 
 ## 한계
 
