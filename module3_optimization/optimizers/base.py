@@ -30,6 +30,9 @@ class OptResult:
     n_evals: int
     elapsed_s: float
     algorithm: str
+    # 현장 단위 격자를 전부 평가했는가 (전체 Grid 만 True). False 인 알고리즘이 실행 가능 해를
+    # 찾지 못한 것은 "없다"가 아니라 "못 찾았다"일 수 있다 — recommend() 가 전체 격자로 확인한다.
+    exhaustive: bool = False
 
     @property
     def found(self) -> bool:

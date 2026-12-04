@@ -9,14 +9,18 @@
   4. 실행 가능 해 → 현장 단위 반올림 · 재평가 → 여전히 실행 가능한 첫 후보 → ok
      (model_range.mode = prefer 면 학습 범위 안 후보가 먼저, 없을 때만 범위 밖)
      없으면 select_closest → infeasible + shortfall
+     단, 전체 격자가 아닌 알고리즘(random · bayes · ga · grid_coarse)이 해를 찾지 못했으면
+     전체 격자로 한 번 확인한 뒤에 판단한다 (meta.fallback 에 기록)
   5. 예측 구간 μ ± interval_z·σ, 신뢰도 등급, 유사 배치 수,
-     경고 (학습 범위 밖 · 배치 원가 기준 초과)
+     경고 (학습 범위 밖 · 실측이 아닌 성분값 · 배치 원가 기준 초과)
   6. Recipe 반환
 
     python -m module3_optimization.recommend --batch-id BP-2025-0048
     python -m module3_optimization.recommend --feed feed.json --ni-min 95 --co-min 90
     python -m module3_optimization.recommend --all --out artifacts/recipes.csv
     python -m module3_optimization.recommend --all --jobs 8      # 프로세스 8개로 나눠 실행
+
+조건을 직접 넣어 회수율만 예측하는 것은 predict_at(feed, process) — 탐색 없이 예측만 한다.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from module3_optimization.optimizers import get_optimizer, select_closest
 from module3_optimization.optimizers.base import rank_feasible
 from module3_optimization.predictors import Predictor, build_predictor
 from module3_optimization.problem import (
+    COMPOSITION_COLS,
     DECISION_VARS,
     FEED_COLS,
     STATUS_INFEASIBLE,
@@ -50,11 +55,16 @@ from module3_optimization.problem import (
     Recipe,
     build_feature_fn,
     validate_feed,
+    validate_process,
+    validate_target,
 )
 
 # 반올림 후 재검증할 상위 후보 수. Grid 는 격자가 현장 단위라 첫 후보가 그대로 통과한다.
 SNAP_CANDIDATES = 50
 BLEND_HINT_IMPURITY = 6.0  # 불순물 합이 이보다 크면 블렌딩 제안
+# feed 의 선택 키: 실측값이 아니라 Module 1 이 등급 중앙값으로 채운 성분 열 이름 목록
+# (feed_from_row 가 정제본의 imputed_<col> 플래그에서 만든다). 추천 계산에는 쓰지 않고 경고만 붙인다.
+IMPUTED_KEY = "imputed"
 
 
 def recommend(
@@ -70,13 +80,17 @@ def recommend(
 ) -> Recipe:
     """원료 하나에 대한 추천. domain · feed_domain 을 안 주면 config 에 따라 만든다.
 
+    feed 에 "imputed" 키(실측값이 아닌 성분 열 이름 목록 — feed_from_row 가 정제본에서 만든다)가
+    있으면 결과에 "성분 …" 경고를 붙인다. 추천 계산에는 쓰지 않는다.
+    target 은 0~100 의 숫자여야 한다 (NaN · 범위 밖 · 문자열이면 InputError).
+
     predictor 를 안 주면 호출마다 모델 파일을 읽는다 (약 0.2초). 여러 건을 추천하는 쪽
     (recommend_all · API · 데모 화면)은 build_predictor(cfg) 를 한 번만 불러 넘긴다.
     """
     start = time.perf_counter()
     cfg = cfg or load_config()
     clean = validate_feed(feed)
-    target_full = {**cfg["targets"], **(target or {})}
+    target_full = validate_target({**cfg["targets"], **(target or {})})
 
     if domain is None and feed_domain is None and get(cfg, "domain.enabled"):
         domain, feed_domain = build_domains(cfg)
@@ -88,6 +102,8 @@ def recommend(
         "n_evals": 0,
         "elapsed_ms": 0,
         "model_version": getattr(predictor, "name", type(predictor).__name__),
+        # prediction 의 low · high 를 만든 z (μ ± z·σ). 화면이 "1.645" 를 박아 두지 않고 이 값을 쓴다
+        "interval_z": get(cfg, "uncertainty.interval_z", 1.645),
         "config_hash": config_hash(cfg),
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
@@ -110,6 +126,8 @@ def recommend(
                     f"(거리 {dist:.2f} / 기준 {feed_domain.threshold:.2f}). "
                     "성분 재분석 또는 소규모 시험 후 데이터 추가를 권장합니다."
                 ),
+                # 채운 성분값 때문에 범위 밖으로 판정됐을 수 있다 — 추천이 없어도 알린다
+                warnings=imputed_warnings(clean, feed.get(IMPUTED_KEY)),
             )
 
     # 3. 최적화
@@ -127,6 +145,19 @@ def recommend(
 
     # 4. 실행 가능 해 → 반올림 · 재검증
     row = _snap_and_verify(problem, result.history)
+    if row is None and not result.exhaustive:
+        # 격자의 일부만 보는 알고리즘은 "못 찾았다"와 "없다"를 구별하지 못한다.
+        # 달성 불가라고 답하기 전에 전체 격자로 한 번 확인한다 (약 0.3초).
+        meta["fallback"] = {
+            "from": result.algorithm,
+            "to": "grid",
+            "reason": "no_feasible_found",
+            "n_evals": result.n_evals,
+        }
+        result = get_optimizer("grid").run(problem)
+        meta["algorithm"] = result.algorithm
+        meta["n_evals"] += result.n_evals
+        row = _snap_and_verify(problem, result.history)
     if row is not None:
         status = STATUS_OK
     else:
@@ -139,7 +170,7 @@ def recommend(
             )
 
     # 5. 예측 구간 · 신뢰도 · 학습 범위 경고
-    z = get(cfg, "uncertainty.interval_z", 1.645)
+    z = meta["interval_z"]
     x_row = _feature_row(problem, row)
     similar = None
     if domain is not None:
@@ -147,8 +178,15 @@ def recommend(
     has_std = bool(row["ni_std"] > 0 or row["co_std"] > 0)
     # 신뢰도는 학습 범위 경고로만 내린다. 원가 경고는 예측의 믿을 만함과 무관하다.
     range_warn = range_warnings(predictor, x_row)
-    warnings = range_warn + (
-        cost_warnings(cfg, row, problem.model_range_mode) if status == STATUS_OK else []
+    # 실측이 아닌 성분값 경고도 신뢰도를 바꾸지 않는다 (알리기만 한다).
+    warnings = (
+        range_warn
+        + imputed_warnings(clean, feed.get(IMPUTED_KEY))
+        + (
+            cost_warnings(cfg, row, problem.model_range_mode)
+            if status == STATUS_OK
+            else []
+        )
     )
 
     recipe = {var: _num(row[var]) for var in DECISION_VARS}
@@ -182,6 +220,57 @@ def recommend(
         warnings=warnings,
         economics=economics_summary(cfg, row, clean),
     )
+
+
+def predict_at(
+    feed: dict,
+    process: dict,
+    cfg: dict | None = None,
+    predictor: Predictor | None = None,
+) -> dict:
+    """원료 + 공정 조건(황산 · 온도 · 시간) 한 건의 예상 회수율 — 명세 #8 "회수율을 예측".
+
+    recommend() 와 달리 조건을 고르지 않는다. 넣은 조건 그대로 예측만 한다 (목표 판정 · 원가 없음).
+    예측기와 구간(μ ± interval_z·σ, [0, 100] 으로 자름)은 recommend() 와 같다 — recommend() 가 준
+    recipe 를 그대로 넣으면 그 결과의 prediction 과 같은 값이 나온다.
+
+    process 에서는 acid_l · temp_c · time_hr 만 읽는다 (recipe 의 acid_per_feed 는 무시).
+    탐색 범위 밖 조건도 예측하되, 예측 모델 학습 범위(1~99 백분위) 밖이면 in_training_range = False
+    와 경고 문구를 붙인다. 원료 · 공정 값이 비었거나 쓸 수 없는 값이면 InputError.
+    """
+    cfg = cfg or load_config()
+    clean = validate_feed(feed)
+    condition = validate_process(process)
+    predictor = predictor or build_predictor(cfg)
+    problem = Problem(
+        feed=feed, cfg=cfg, predictor=predictor, feature_fn=build_feature_fn(cfg)
+    )
+    row = problem.evaluate(pd.DataFrame([condition])).iloc[0]
+    if not bool(row["ok_prediction"]):
+        raise InputError(
+            "입력 오류 — 예측할 수 없는 값이다. 원료 성분과 공정 조건을 확인한다."
+        )
+
+    z = get(cfg, "uncertainty.interval_z", 1.645)
+    range_warn = range_warnings(predictor, _feature_row(problem, row))
+    recipe = {var: _num(row[var]) for var in DECISION_VARS}
+    recipe["acid_per_feed"] = round(float(row["acid_per_feed"]), 2)
+    return {
+        "batch_id": clean.get("batch_id"),
+        "process": recipe,
+        "prediction": {
+            metal: _interval(row[f"{metal}_pred"], row[f"{metal}_std"], z)
+            for metal in ("ni", "co")
+        },
+        "in_training_range": not range_warn,
+        "warnings": range_warn + imputed_warnings(clean, feed.get(IMPUTED_KEY)),
+        "meta": {
+            "model_version": getattr(predictor, "name", type(predictor).__name__),
+            "interval_z": z,
+            "config_hash": config_hash(cfg),
+            "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        },
+    }
 
 
 def _snap_and_verify(problem: Problem, history: pd.DataFrame) -> pd.Series | None:
@@ -334,6 +423,30 @@ def range_warnings(predictor, x_row: pd.DataFrame) -> list[str]:
     return out
 
 
+def imputed_warnings(feed: dict, imputed) -> list[str]:
+    """실측값이 아닌(결측을 등급 중앙값으로 채운) 성분으로 추천했으면 경고 문구 1건.
+
+    imputed 는 성분 열 이름 목록 (feed 의 "imputed" 키). 추천과 신뢰도는 바꾸지 않는다 —
+    "이 추천은 추정한 성분값에 기대고 있다"를 알리는 표시다.
+    문구는 "성분"으로 시작한다 (화면이 첫 단어로 경고 종류를 가른다 — Recipe.warnings).
+    """
+    if isinstance(imputed, str):
+        imputed = [imputed]
+    if not isinstance(imputed, (list, tuple, set, frozenset)):
+        return []  # 키가 없거나(None) 목록이 아닌 값
+    cols = [c for c in COMPOSITION_COLS if c in imputed]
+    if not cols:
+        return []
+    parts = []
+    for col in cols:
+        name, unit = RANGE_LABELS[col]
+        parts.append(f"{name} {round(float(feed[col]), 2):g}{unit}")
+    listed = " · ".join(parts)
+    return [
+        f"성분 {listed}는 실측값이 아닌 등급 중앙값(결측 대치) — 성분 분석 후 재확인 권장"
+    ]
+
+
 def cost_warnings(cfg: dict, row: pd.Series, range_mode: str = "flag") -> list[str]:
     """배치 원가가 기준(economics.cost_warning_krw_per_batch)을 넘으면 경고 문구 1건.
 
@@ -380,14 +493,32 @@ def _num(value) -> float | int:
 
 
 def feed_from_row(row: pd.Series) -> dict:
+    """정제본 한 행 → recommend() 가 받는 원료 dict.
+
+    행에 imputed_<성분> 플래그가 켜져 있으면(Module 1 이 결측을 등급 중앙값으로 채운 값)
+    그 열 이름을 "imputed" 키에 담는다 — recommend() 가 경고를 붙인다.
+    """
     feed = {col: row[col] for col in FEED_COLS}
     for key in ("batch_id", "grade"):
         if key in row and pd.notna(row[key]):
             feed[key] = row[key]
-    return {
+    feed = {
         k: (None if (not isinstance(v, str) and pd.isna(v)) else v)
         for k, v in feed.items()
     }
+    imputed = [c for c in COMPOSITION_COLS if _flag_on(row.get(f"imputed_{c}"))]
+    if imputed:
+        feed[IMPUTED_KEY] = imputed
+    return feed
+
+
+def _flag_on(value) -> bool:
+    """imputed_ 플래그 값이 참인가. CSV 를 어떻게 읽었느냐에 따라 bool · 0/1 · 문자열로 온다."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "1.0")
+    return bool(value)
 
 
 class _BatchRunner:
@@ -442,6 +573,8 @@ def recommend_all(
     jobs > 1 이면 배치를 프로세스 여러 개에 나눠 돌린다. 결과와 순서는 jobs = 1 과 같다.
     """
     cfg = cfg or load_config()
+    # 목표가 잘못됐으면 배치마다 같은 오류로 건너뛰지 않고 시작하기 전에 멈춘다 (InputError)
+    validate_target({**cfg["targets"], **(kwargs.get("target") or {})})
     ids = [str(row.get("batch_id")) for _, row in data.iterrows()]
     feeds = [feed_from_row(row) for _, row in data.iterrows()]
     jobs = max(1, min(int(jobs or 1), len(feeds)))

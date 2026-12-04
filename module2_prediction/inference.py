@@ -34,7 +34,10 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
         raise ValueError(mode)
     X = candidates.copy()
     for col in C.FEATURE_COLS:
-        X[col] = pd.to_numeric(X.get(col), errors="coerce")
+        # 일반 float64 · NaN 으로 맞춘다. 결측 허용 자료형(Float64 · Int64, pd.NA)을 그대로 두면
+        # 비교 결과에 NA 가 섞여 아래 마스크를 만들다가 배치 전체가 실패한다 (TypeError).
+        values = pd.to_numeric(X[col], errors="coerce") if col in X else np.nan
+        X[col] = pd.Series(values, index=X.index).astype("float64")
     # 행마다 파이썬 반복을 돌지 않는다 — Module 3 가 후보 9.3만 행을 한 번에 넘긴다.
     n = len(X)
     invalid = np.zeros(n, dtype=bool)
@@ -50,6 +53,10 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
 
     need = C.PROCESS if mode == "optimization" else ["feed_kg"]
     flag(X[need].isna().any(axis=1).to_numpy(), "invalid_input", "필수 공정 값 누락")
+    # 무한대는 숫자로 읽히지만 물리적으로 불가능한 값이다. 통과시키면 모델이 그 행 하나 때문에
+    # 배치 전체를 거절한다 (ValueError).
+    flag(np.isinf(X[C.FEATURE_COLS].to_numpy(dtype=float)).any(axis=1), "invalid_input",
+         "유한하지 않은 값 (inf)")
     flag((X[C.COMPOSITION] < 0).any(axis=1) | (X[C.COMPOSITION].sum(axis=1) > 100), "invalid_input",
          "성분 값이 0~100 wt% 범위를 벗어남")
     flag(((X[C.PROCESS] <= 0) & X[C.PROCESS].notna()).any(axis=1), "invalid_input", "공정 값이 0 이하")
@@ -80,9 +87,9 @@ def predict_batch(model: RecoveryModel, candidates: pd.DataFrame, mode: str = "o
         "model_version": model.model_version,
     }
     if hasattr(model, "conformal_"):
-        # 모든 행을 예측했으면 그 예측을 그대로 쓴다 (같은 입력을 한 번 더 예측하지 않는다)
-        lower, upper = model.predict_interval(X, level=0.90, joint=True,
-                                              pred=pred if ok.all() else None)
+        # 위에서 구한 예측을 그대로 쓴다. 입력 오류 행은 예측하지 않았으므로(NaN) 구간도 NaN 이다.
+        # X 전체를 다시 예측하면 입력 오류 행 하나(예: 온도 −273.15 ℃)가 배치 전체를 실패시킨다.
+        lower, upper = model.predict_interval(X, level=0.90, joint=True, pred=pred)
         # 보정 구간은 학습 적용 범위 안의 정상 입력에만 제시한다.
         unreliable = status != "ok"
         lower[unreliable] = np.nan

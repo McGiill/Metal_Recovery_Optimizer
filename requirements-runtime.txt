@@ -21,7 +21,10 @@ lightgbm>=4.0              # train.py 모델 비교 (libgomp 필요 — Dockerfi
 xgboost>=2.0               # train.py 모델 비교
 
 # ── 데모 · API (명세 #8) ──────────────────────────
-streamlit>=1.40,<2
+# 버전 고정 (2026-12-04): 이후 버전에서 st.components.v1.html (3D 화면을 끼워 넣는 함수)과
+# use_container_width 가 없어질 예정이다. 올리려면 app/streamlit_app.py 를 st.iframe · width 로
+# 바꾼 뒤에 올린다. 1.67.0 은 데모 화면 · 3D 삽입이 동작하는 것을 확인한 버전.
+streamlit==1.67.0
 fastapi>=0.110,<1
 uvicorn[standard]>=0.29,<1
 pydantic>=2.6,<3

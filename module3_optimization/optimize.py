@@ -1,7 +1,7 @@
 """Module 3 — 최적 공정 레시피 추천 (공개 진입점).
 
 소유자: P4  (이 파일은 P4만 수정한다)
-계약: docs/INTERFACE.md, module3_optimization/README.md 4장
+계약: module3_optimization/README.md 4장 (docs/INTERFACE.md 는 만들지 않았다)
 
 스펙 #5 요구사항: 목표 함수 정의 / 제약 조건 설정 / 최적화 수행
 스펙 #7 권장:   Grid·Random Search 외 베이지안 최적화, 유전 알고리즘

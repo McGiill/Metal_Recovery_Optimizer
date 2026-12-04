@@ -112,6 +112,22 @@ def test_flatten_gives_one_row_per_batch(frame):
     )
 
 
+def test_flatten_does_not_count_the_imputed_notice_as_a_range_warning():
+    """"성분 …"(실측이 아닌 성분값 알림)은 학습 범위 밖 경고가 아니다 — 어느 쪽에도 세지 않는다."""
+    row = {
+        "batch_id": "A-0",
+        "status": "ok",
+        "warnings": [
+            "온도 95 ℃는 예측 모델 학습 범위(40.74 ~ 94.66 ℃) 밖 — 검증 실험 권장",
+            "원료 Ni 함량 31%는 예측 모델 학습 범위(9 ~ 30%) 밖 — 예측 신뢰도 낮음",
+            "성분 Ni 함량 31%는 실측값이 아닌 등급 중앙값(결측 대치) — 성분 분석 후 재확인 권장",
+            "원가 ₩500,000 — 기준 ₩400,000 초과",
+        ],
+    }
+    out = EV.flatten([row], pd.DataFrame([dict(FEED_A, batch_id="A-0", grade="A")]))
+    assert out[["warn_process", "warn_feed", "warn_cost"]].iloc[0].tolist() == [1, 1, 1]
+
+
 def test_evaluate_points_reproduces_the_recommendation_economics(frame, econ_cfg):
     points = EV.evaluate_points(frame, econ_cfg, MockAnalyticPredictor())
     assert list(points.index) == [0, 1, 2, 3]  # 레시피가 없는 행은 빠진다

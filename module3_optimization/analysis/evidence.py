@@ -177,7 +177,9 @@ def flatten(rows: list[dict], data: pd.DataFrame) -> pd.DataFrame:
         warns = r.get("warnings") or []
         row["warn_feed"] = sum(w.startswith("원료") for w in warns)
         row["warn_cost"] = sum(w.startswith("원가") for w in warns)
-        row["warn_process"] = len(warns) - row["warn_feed"] - row["warn_cost"]
+        # "성분 …"(실측이 아닌 성분값 알림)은 학습 범위 경고가 아니다 — 세지 않는다
+        notices = sum(w.startswith("성분") for w in warns)
+        row["warn_process"] = len(warns) - row["warn_feed"] - row["warn_cost"] - notices
         econ = r.get("economics")
         if econ:
             row.update(

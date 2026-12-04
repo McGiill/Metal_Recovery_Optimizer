@@ -24,7 +24,12 @@ from module3_optimization.predictors import (
     build_predictor,
 )
 from module3_optimization.problem import DECISION_VARS, InputError, Problem
-from module3_optimization.recommend import load_batches, recommend, recommend_all
+from module3_optimization.recommend import (
+    load_batches,
+    predict_at,
+    recommend,
+    recommend_all,
+)
 from module3_optimization.tests.conftest import FEED_A, FEED_C
 
 REAL_CFG = load_config()  # config.yaml 그대로 (predictor.type: real)
@@ -54,6 +59,26 @@ def domains(cfg):
 def _strict_json(recipe) -> dict:
     """P5 가 받을 JSON 이 표준 JSON 인지 (NaN · inf 금지)."""
     return json.loads(json.dumps(recipe.to_dict(), ensure_ascii=False, allow_nan=False))
+
+
+def test_predict_at_reproduces_the_recommended_prediction(cfg, domains):
+    """조건을 직접 넣는 예측(명세 #8)은 추천과 같은 예측기 · 구간을 쓴다 — 추천 레시피를 넣으면 같은 값."""
+    process, feed_dom = domains
+    predictor = build_predictor(cfg)
+    for feed in (FEED_A, FEED_C):
+        r = recommend(
+            dict(feed),
+            cfg=cfg,
+            algo=ALGO,
+            domain=process,
+            feed_domain=feed_dom,
+            predictor=predictor,
+        )
+        if r.recipe is None:  # 원료가 적용 범위 밖이면 추천 조건이 없다
+            continue
+        out = predict_at(dict(feed), r.recipe, cfg=cfg, predictor=predictor)
+        assert out["process"] == r.recipe and out["prediction"] == r.prediction
+        json.loads(json.dumps(out, ensure_ascii=False, allow_nan=False))
 
 
 def test_real_predictor_loads_and_predicts(cfg):

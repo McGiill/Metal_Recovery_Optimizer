@@ -67,7 +67,7 @@ MODEL_RANGE_MODES = ("prefer", "flag", "exclude")
 
 
 class InputError(ValueError):
-    """원료 입력이 비었거나 숫자가 아닐 때. API 에서는 422 로 매핑한다."""
+    """원료 · 목표 입력이 비었거나 쓸 수 없는 값일 때. API 에서는 422 로 매핑한다."""
 
     def __init__(
         self,
@@ -133,6 +133,63 @@ def validate_feed(feed: dict) -> dict:
     return clean
 
 
+def validate_process(process: dict) -> dict:
+    """공정 조건 3개(황산 · 온도 · 시간)가 0보다 큰 숫자인지 확인하고 float 로 바꾼다.
+
+    조건을 직접 넣는 예측(recommend.predict_at)의 입력 검사다. 탐색 범위(박스) 밖 값은
+    거절하지 않는다 — 예측은 하고, 학습 범위 밖이면 경고로 알린다.
+    """
+    missing = [v for v in DECISION_VARS if process.get(v) is None]
+    invalid = []
+    clean: dict = {}
+    for var in DECISION_VARS:
+        if var in missing:
+            continue
+        try:
+            value = float(process[var])
+        except (TypeError, ValueError):
+            invalid.append(var)
+            continue
+        if math.isfinite(value) and value > 0:
+            clean[var] = value
+        else:
+            invalid.append(var)
+    if missing or invalid:
+        parts = []
+        if missing:
+            parts.append(f"누락: {', '.join(missing)}")
+        if invalid:
+            parts.append(f"0보다 큰 숫자가 아님: {', '.join(invalid)}")
+        raise InputError(
+            "공정 조건 입력 오류 — " + " / ".join(parts), missing=missing, invalid=invalid
+        )
+    return clean
+
+
+def validate_target(target: dict) -> dict:
+    """목표 회수율(%) 두 개가 0~100 의 숫자인지 확인한다. 값은 바꾸지 않고 그대로 돌려준다.
+
+    NaN · None 은 비교가 성립하지 않아 목표 제약이 조용히 꺼지고(달성 불가 원료가 ok 로
+    나온다), 문자열은 평가 도중 알아보기 어려운 오류로 끝난다. 입력 단계에서 거절한다.
+    """
+    invalid = []
+    for key in TARGET_KEYS:
+        value = target.get(key)
+        # bool 은 int 의 하위 형이라 따로 막는다 (True 가 목표 1% 로 읽히지 않게)
+        is_number = isinstance(
+            value, (int, float, np.integer, np.floating)
+        ) and not isinstance(value, bool)
+        if not (is_number and math.isfinite(value) and 0 <= value <= 100):
+            invalid.append(key)
+    if invalid:
+        shown = ", ".join(f"{key} = {target.get(key)!r}" for key in invalid)
+        raise InputError(
+            f"목표 입력 오류 — 회수율 목표는 0~100 사이의 숫자여야 한다: {shown}",
+            invalid=invalid,
+        )
+    return target
+
+
 def identity_features(X: pd.DataFrame) -> pd.DataFrame:
     """P2 add_features 가 오기 전까지 쓰는 자리 표시."""
     return X
@@ -160,7 +217,7 @@ class Problem:
 
     def __post_init__(self):
         self.feed = validate_feed(self.feed)
-        self.target = {**self.cfg["targets"], **(self.target or {})}
+        self.target = validate_target({**self.cfg["targets"], **(self.target or {})})
 
     @classmethod
     def from_config(
@@ -465,7 +522,9 @@ class Recipe:
     domain_distance: float | None = None
     message: str = ""
     # 경고 문자열 목록. 첫 단어로 종류를 가른다: "황산 · 온도 · 시간 …" 공정 조건이 학습 범위 밖,
-    # "원료 …" 원료가 학습 범위 밖, "원가 …" 배치 원가가 기준 초과
+    # "원료 …" 원료가 학습 범위 밖, "원가 …" 배치 원가가 기준 초과,
+    # "성분 …" 실측이 아닌(결측을 등급 중앙값으로 채운) 성분값으로 추천 (2026-12-04 추가).
+    # "원가" · "성분" 은 알림이다 — 데이터 밖 조건이 아니라서 화면 상태와 공정 시연을 바꾸지 않는다
     warnings: list = field(default_factory=list)
     # 실제 단가 기반 원가 내역 (economics.enabled 일 때). 단가 가정 · 근거 포함
     economics: dict | None = None

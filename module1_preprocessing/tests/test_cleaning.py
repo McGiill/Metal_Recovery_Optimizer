@@ -164,6 +164,27 @@ def test_impute_never_fills_process_columns():
         assert out["imputed_feed_kg"].sum() == 1
 
 
+def test_impute_never_fills_targets():
+    """회수율은 정답이다. 중앙값으로 채우면 만들어 낸 값이 학습 정답으로 쓰인다 — NaN 으로 둔다."""
+    frame = _frame()
+    frame.loc[0, "ni_recovery_pct"] = np.nan
+    frame.loc[3, "co_recovery_pct"] = np.nan
+    for strategy in ("grade_median", "median", "mean"):
+        out = p1.impute(frame, strategy=strategy)
+        assert np.isnan(out.loc[0, "ni_recovery_pct"])
+        assert np.isnan(out.loc[3, "co_recovery_pct"])
+        assert out["imputed_ni_recovery_pct"].tolist() == [True] + [False] * 5
+        assert out["imputed_co_recovery_pct"].sum() == 1
+    # drop 은 정답이 없는 행도 뺀다
+    assert list(p1.impute(frame, strategy="drop").index) == [0, 1, 2, 3]
+    assert p1.impute(frame, strategy="drop")["batch_id"].tolist() == [
+        "T-001",
+        "T-002",
+        "T-004",
+        "T-005",
+    ]
+
+
 def test_impute_falls_back_to_overall_median_when_a_grade_is_all_missing():
     frame = _frame(n=6)
     frame.loc[frame["grade"] == "C", "co_pct"] = np.nan

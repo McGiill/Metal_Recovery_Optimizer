@@ -3,14 +3,33 @@
 폐배터리 블랙파우더에서 니켈·코발트 회수율을 예측하고, 목표 회수율을 달성하는
 최적 공정 레시피를 추천하는 시스템.
 
-> **소유자: P5** — 이 파일은 P5만 수정한다. 섹션 기여는 PR로 제출.
-> `TODO` 표시는 담당자가 채운다.
+> **소유자: P5** — 섹션 기여는 PR로 제출.
 
 ---
 
 ## 1. 프로젝트 개요
 
-TODO (P5) — 과제 배경, 3개 모듈 구성, 최종 산출물 요약
+폐배터리를 파쇄해 얻은 블랙파우더를 황산에 녹여 니켈 · 코발트를 회수하는 공정이 대상이다. 원료 성분이 배치마다 달라 같은 조건으로 돌려도 회수율이 달라진다. 이 저장소는 과거 배치 기록(424행)으로 회수율을 예측하고, 원료마다 **Ni ≥ 95 % · Co ≥ 90 % 를 달성하는 황산 투입량 · 침출 온도 · 침출 시간**을 추천한다.
+
+| 구성 | 하는 일 | 위치 |
+|---|---|---|
+| Module 1 전처리 | 원본 엑셀 정제 (날짜 · 등급 표기 통일, 중복 · 센티널 · 결측 처리), 파생 변수 | [`module1_preprocessing/`](module1_preprocessing/) |
+| Module 2 예측 | 원료 성분 + 공정 조건 → Ni · Co 회수율과 예측 불확실성. SHAP · LIME 으로 예측 근거 설명 | [`module2_prediction/`](module2_prediction/) |
+| Module 3 추천 | 목표를 지키면서 (회수 금속 가치 − 원가)가 가장 큰 조건 탐색. 알고리즘 비교, 다목적 최적화(파레토) | [`module3_optimization/`](module3_optimization/) |
+| 3D 디지털 트윈 | 추천 레시피대로 도는 공정을 브라우저에서 재현 (명세 `#2-6` 모델링 구현) | [`module4_digital_twin/`](module4_digital_twin/) |
+| API · 데모 | 실시간 예측 API (FastAPI — 회수율 예측 · 레시피 추천) 와 데모 화면 (Streamlit) | [`api/`](api/) · [`app/`](app/) |
+
+**결과 요약**
+
+- 예측 모델: Ridge 회귀, 시험 구간 RMSE Ni 1.85 %p · Co 1.98 %p
+- 추천: 420건 중 39건에 레시피를 내고, 381건은 "달성 불가"와 가장 근접한 조건 · 부족분을 낸다. 추천 1건 약 0.3초
+- 검증: 테스트 336개. PR 과 main 반영마다 정제 → 학습 → 테스트가 자동으로 돈다
+
+**최종 산출물**
+
+- 통합 분석 보고서 [`REPORT.md`](REPORT.md) — EDA, 모듈별 모델링 과정과 결과, 현장 적용 가능성, 기대 효과
+- 보고서 그림과 근거 표 [`docs/figures/`](docs/figures/)
+- 실행 가능한 데모 (아래 2절)
 
 ## 2. 빠른 실행 — Docker
 
@@ -23,10 +42,10 @@ docker compose up --build
 | | 주소 |
 |---|---|
 | 추천 데모 · 3D 디지털 트윈 | <http://localhost:8501> |
-| 예측 API 문서 (Swagger) | <http://localhost:8000/docs> |
+| 실시간 예측 API 문서 (Swagger) | <http://localhost:8000/docs> |
 
 첫 빌드는 **5분 안팎**이다 — 의존성 설치에 더해 컨테이너 안에서
-모듈 1 전처리와 모듈 2 학습(약 52초)을 끝내고 모델을 이미지에 굽기 때문이다.
+모듈 1 전처리와 모듈 2 학습(1 ~ 3분)을 끝내고 모델을 이미지에 굽기 때문이다.
 두 번째부터는 레이어 캐시가 걸려 수십 초다.
 
 멈출 때는 `Ctrl+C`, 정리는 `docker compose down`.
@@ -59,7 +78,7 @@ pre-commit install
 
 ### 데이터 준비
 
-**원본 데이터(59KB)는 저장소에 들어 있다.** 명세 `#2` 의 레포지토리 구조가
+**원본 데이터(약 50KB)는 저장소에 들어 있다.** 명세 `#2` 의 레포지토리 구조가
 `data/` 에 원본 데이터를 두라고 요구하고, 개인정보가 없어서 그대로 커밋했다.
 따로 받을 필요가 없다.
 
@@ -76,26 +95,33 @@ unzip Youngpoong.zip
 | 단계 | 명령 | 산출물 | 담당 |
 |---|---|---|---|
 | Module 1 전처리 | `python -m module1_preprocessing.cleaning` | `data/processed/batches.csv` | P1 |
+| Module 1 품질 검증 | `python -m module1_preprocessing.validate` | `docs/figures/01 ~ 03` | P1 |
 | Module 1 특성공학 | `notebooks/02_p2_feature_analysis.ipynb` 실행 (파생 변수 비교) · `add_features()` 는 모듈 2 학습 때 자동 호출 | `data/processed/p2_analysis/` | P2 |
-| Module 2 학습·평가 | `python -m module2_prediction.train` | `artifacts/recovery_model.joblib` | P3 |
+| Module 2 학습·평가 | `python -m module2_prediction.train` | `artifacts/recovery_model.joblib` · `docs/figures/p3_*.png` | P3 |
 | Module 3 추천 (1건) | `python -m module3_optimization.recommend --batch-id BP-2025-0033` | 레시피 카드 | P4 |
-| Module 3 추천 (전체) | `python -m module3_optimization.recommend --all --out artifacts/recipes.csv` | CSV | P4 |
+| Module 3 추천 (전체) | `python -m module3_optimization.recommend --all --jobs 8 --out artifacts/recipes.csv` | CSV | P4 |
+| Module 3 알고리즘 비교 | `python -m module3_optimization.compare --jobs 8` | `artifacts/m3_compare/` | P4 |
+| Module 3 근거 표 · 그림 | `python -m module3_optimization.analysis.evidence --jobs 8` | `docs/figures/p4_*.png` · `p4_evidence.md` | P4 |
+| Module 3 파레토 | `python -m module3_optimization.multi_objective --batch-id BP-2025-0048 --method both` | 프론티어 | P4 |
 | 데모 화면 | `streamlit run app/streamlit_app.py` | <http://localhost:8501> | P5 |
-| 예측 API | `uvicorn api.main:app --port 8000` | <http://localhost:8000/docs> | P5 |
+| 실시간 예측 API | `uvicorn api.main:app --port 8000` | <http://localhost:8000/docs> | P5 |
+| 테스트 | `python -m pytest module1_preprocessing module2_prediction module3_optimization -q` | 336개 통과 | 전원 |
 
-모듈 3 는 모듈 2 의 모델을 읽으므로 **학습을 먼저 돌려야 한다.**
+- 모듈 3 는 모듈 2 의 모델을 읽으므로 **학습을 먼저 돌려야 한다.**
+- 근거 표의 알고리즘 비교 절은 `artifacts/m3_compare/` 를 읽으므로 **알고리즘 비교를 먼저 돌린다.**
+- `pytest` 는 `requirements.txt` 에 없어 따로 설치한다 (`pip install pytest`). 컨테이너와 같은 `requirements-runtime.txt` 만 설치한 환경에서는 optuna · pymoo · shap · lime 이 필요한 14개를 건너뛰고 318개가 통과한다.
 
 실행 예시:
 
 ```console
 $ python -m module3_optimization.recommend --batch-id BP-2025-0033
 ...
-$ python -m module3_optimization.recommend --all --out artifacts/recipes.csv
+$ python -m module3_optimization.recommend --all --jobs 8 --out artifacts/recipes.csv
 420건 저장 → artifacts/recipes.csv  {'infeasible': 381, 'ok': 39}  (입력 결측으로 건너뜀 0건)
 ```
 
 420건 중 39건만 목표를 달성한다. 데이터의 성질이다 — 자세한 내용은
-[`REPORT.md`](REPORT.md) 5.5 현장 적용 가능성 참고.
+[`REPORT.md`](REPORT.md) 5.4 결과 · 5.5 현장 적용 가능성 참고.
 
 ## 4. 데이터셋 설명
 
@@ -129,36 +155,40 @@ $ python -m module3_optimization.recommend --all --out artifacts/recipes.csv
 - **센티널 이상치 9건**: `Ni_함량=999`(3) · `황산투입량=15000`(2) · `침출온도=-5`(2) · `침출시간=0`(2)
   - `BP-2025-0231` 은 침출시간 0hr 인데 Ni 회수율 95.56% — 물리적으로 불가능한 조합
 - **배치ID 중복 4건** (`0018`, `0166`, `0180`, `0379`) — 전부 완전 동일 행이라 `drop_duplicates()` 로 420행이 된다
-- **목표 달성 희소**: Ni≥95 & Co≥90 동시 달성이 420건 중 **6건**. Module 3 최적화는 외삽 위험이 있다
+- **목표 달성 희소**: Ni≥95 & Co≥90 동시 달성이 420건 중 **6건**. Module 3 최적화는 외삽 위험이 있다 — 안전장치와 검증 결과는 [`REPORT.md`](REPORT.md) 5.5절
 
 ## 5. 저장소 구조
 
 ```
 data/raw/              원본 .xlsx (git 포함 — 명세 #2)
 data/processed/        정제 결과 (git 제외, 모듈 1 이 만든다)
-data/fixtures/         계약 샘플 — 병렬 개발용 (git 포함)
-module1_preprocessing/ 정제 · 특성공학          P1 / P2
-module2_prediction/    예측 모델 · XAI          P3
-module3_optimization/  최적화 · 파레토          P4
-notebooks/             EDA · 모델링 과정        P2
-docs/                  보고 자료 · 그림
+data/fixtures/         계약 샘플 자리 — 병렬 개발용 (지금은 비어 있다)
+module1_preprocessing/ 정제 · 품질 검증 · 특성공학   P1 / P2
+module2_prediction/    예측 모델 · XAI (SHAP · LIME)  P3
+module3_optimization/  최적화 · 알고리즘 비교 · 파레토 · 현장 적용성 근거  P4
+notebooks/             EDA · 모델링 과정        P1 / P2 / P3
+docs/figures/          보고서 그림 · 근거 표 (p4_evidence.md 는 자동 생성)
 module4_digital_twin/  3D 디지털 트윈 — 명세 #2-6 모델링 구현  P5
 app/                   Streamlit 데모 화면      P5
-api/                   추론 API (명세 #8)       P5
-artifacts/             학습된 모델 등 (git 제외)
+api/                   실시간 예측 API (명세 #8)  P5
+artifacts/             학습된 모델 · 실험 중간 결과 (git 제외)
+.github/workflows/     CI — PR 과 main 반영마다 정제 → 학습 → 테스트
 Dockerfile             전처리→학습→데모를 한 번에 굽는다
 compose.yaml           app(8501) + api(8000)
 ```
+
+각 모듈의 테스트는 `module*/tests/` 에 있다.
 
 `module4_digital_twin/module4.html` 은 3D 디지털 트윈(P5) 한 파일이다. 단독으로 열면 테스트 시나리오를,
 Streamlit 데모 안에서는 모듈 3 추천 결과를 받아 보여 준다.
 
 ## 6. 협업 규칙
 
-- **한 파일은 한 사람만 수정한다.** 각 파일 상단에 소유자가 적혀 있다
+- 각 파일 상단에 소유자가 적혀 있다. 다른 사람의 파일을 고칠 때는 PR 설명에 무엇을 왜 고쳤는지 적는다
 - 브랜치: `feat/p1-cleaning` 형식. main 직접 push 금지
-- `docs/INTERFACE.md` 는 **동결**. 변경은 주간 회의 승인 후에만
-- 커밋 전 `pre-commit` 이 ruff·black 을 적용한다
+- 모듈 사이의 약속은 코드에 있다 — 컬럼 이름은 `module1_preprocessing/cleaning.py` 의 `COLUMN_MAP` · `FEATURE_COLS`, 추천 결과 형식은 `module3_optimization/problem.py` 의 `Recipe.to_dict()` (schema 1.1). 바꿀 때는 받는 쪽 담당자와 먼저 맞춘다
+- 커밋 전 `pre-commit` 이 ruff(검사 · 포맷)를 적용한다
+- PR 과 main 반영마다 GitHub Actions 가 원본 엑셀에서 정제 → 학습 → 테스트를 다시 돌린다 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
 
 ## 7. 팀 구성
 
@@ -168,7 +198,7 @@ Streamlit 데모 안에서는 모듈 3 추천 결과를 받아 보여 준다.
 | P2 | Module 1 특성공학 + `REPORT.md` | — |
 | P3 | Module 2 예측 모델 | XAI (SHAP/LIME) |
 | P4 | Module 3 최적화 | 다목적 최적화 + 파레토 |
-| P5 | 모델링 구현(명세 `#2-6`) + `README.md` | 추론 API + 실시간 데모 |
+| P5 | 모델링 구현(명세 `#2-6`) + `README.md` | 실시간 예측 API + 데모 화면 |
 
 > 명세 `#2-6` 은 **"모델링 구현"** 이라고만 쓰여 있고 도구를 지정하지 않는다.
 > 영풍 배포 에셋이 `.unitypackage` 라 Unity 로 적어 왔으나 명세에 그런 요구는 없어서,
