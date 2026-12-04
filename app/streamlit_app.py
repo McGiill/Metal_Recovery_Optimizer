@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from module2_prediction import config as C  # noqa: E402
 from module3_optimization.config import load_config  # noqa: E402
 from module3_optimization.domain import build_domains  # noqa: E402
+from module3_optimization.predictors import build_predictor  # noqa: E402
 from module3_optimization.problem import InputError  # noqa: E402
 from module3_optimization.recommend import feed_from_row, load_batches, recommend  # noqa: E402
 
@@ -55,7 +56,8 @@ def boot():
     cfg = load_config()
     batches = load_batches(cfg)
     process_dom, feed_dom = build_domains(cfg)
-    return cfg, batches, process_dom, feed_dom
+    # 모델 파일은 여기서 한 번만 읽는다 (recommend 에 넘기지 않으면 추천마다 다시 읽는다)
+    return cfg, batches, process_dom, feed_dom, build_predictor(cfg)
 
 
 def twin_input(r: dict, row: pd.Series) -> dict:
@@ -72,7 +74,7 @@ def twin_input(r: dict, row: pd.Series) -> dict:
     }
 
 
-cfg, batches, process_dom, feed_dom = boot()
+cfg, batches, process_dom, feed_dom, predictor = boot()
 
 st.title("황산 침출 — 최적 공정 레시피 추천")
 st.caption(
@@ -123,13 +125,13 @@ if "recipe" not in st.session_state:
 key = (bid, float(ni_min), float(co_min), objective)
 
 if run:
-    with st.spinner("격자 93,240점을 평가하는 중… (앙상블 σ 때문에 1초쯤 걸린다)"):
+    with st.spinner("격자 93,240점을 평가하는 중…"):
         try:
             rec = recommend(
                 feed_from_row(row),
                 target={"ni_recovery_pct": ni_min, "co_recovery_pct": co_min},
                 cfg=with_objective(cfg, objective), algo="grid",
-                domain=process_dom, feed_domain=feed_dom,
+                domain=process_dom, feed_domain=feed_dom, predictor=predictor,
             )
             st.session_state.recipe = rec.to_dict()
             st.session_state.recipe_key = key

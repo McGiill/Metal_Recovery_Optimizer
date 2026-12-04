@@ -34,11 +34,22 @@ RANGE_FEED_COLS = (
 
 @runtime_checkable
 class Predictor(Protocol):
-    """필수 열: PRED_COLS. 선택 열: RANGE_COLS (없으면 Problem 이 '범위 안'으로 본다)."""
+    """필수 열: PRED_COLS. 선택 열: RANGE_COLS (없으면 Problem 이 '범위 안'으로 본다).
+
+    선택 메서드 (셋 다 있으면 Problem.evaluate(lazy_std=True) 가 σ 를 필요한 행에만 계산한다):
+      predict_mean(X) → DataFrame   ni_pred · co_pred (+ RANGE_COLS). σ 는 계산하지 않는다
+      predict_std(X)  → ndarray (n, 2)   열 순서 [ni, co]
+      std_floor       → (ni, co) | None  모든 행에서 σ 가 이 값 이상이라는 하한. 모르면 None
+    """
 
     name: str
 
     def predict(self, X: pd.DataFrame) -> pd.DataFrame: ...
+
+
+def supports_staged(predictor) -> bool:
+    """평균과 σ 를 따로 계산할 수 있는 예측기인가 (Problem.evaluate 의 lazy_std 경로)."""
+    return all(hasattr(predictor, m) for m in ("predict_mean", "predict_std"))
 
 
 def _frame(index: pd.Index, ni, co, ni_std, co_std) -> pd.DataFrame:
@@ -129,6 +140,18 @@ class MockAnalyticPredictor:
             np.full(n, self.std["co"]),
         )
 
+    # σ 가 상수라 평균 · σ 를 나눠 계산해도 결과가 같다 (lazy_std 경로 검증용)
+    @property
+    def std_floor(self) -> tuple[float, float]:
+        return float(self.std["ni"]), float(self.std["co"])
+
+    def predict_mean(self, X: pd.DataFrame) -> pd.DataFrame:
+        # predict 를 고쳐 쓴 하위 클래스가 붙인 열(RANGE_COLS 등)은 그대로 둔다
+        return self.predict(X).drop(columns=["ni_std", "co_std"])
+
+    def predict_std(self, X: pd.DataFrame) -> np.ndarray:
+        return np.tile(self.std_floor, (len(X), 1))
+
 
 class RecoveryModelAdapter:
     """P3 RecoveryModel (predict → ndarray (n, 2), 열 순서 [ni, co]) 을 Predictor 로 감싼다.
@@ -207,26 +230,34 @@ class RecoveryModelAdapter:
         out = predict_batch(self.model, X, mode="optimization")
         return out[["ni_recovery_pct_pred", "co_recovery_pct_pred"]].to_numpy(dtype=float)
 
-    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+    @property
+    def std_floor(self) -> tuple[float, float] | None:
+        """모든 행에서 σ ≥ 이 값 (ni, co). 근거가 없으면 None.
+
+        P3 predict_std 는 σ = sqrt(잔차 RMSE² + 앙상블 편차²) 이라 잔차 RMSE(행마다 같은 상수)가
+        하한이다. std_fn 을 따로 준 경우는 식을 모르므로 None, predict_std 가 없으면 σ = 0 이다.
+        Problem.evaluate 가 계산한 σ 로 이 하한을 다시 확인하고, 어긋나면 전부 다시 계산한다.
+        """
+        if self.std_fn is not None:
+            return None
+        if not hasattr(self.model, "predict_std"):
+            return 0.0, 0.0
+        base = getattr(self.model, "residual_rmse_", None)
+        if base is None:
+            return None
+        base = np.asarray(base, dtype=float).ravel()
+        if base.shape != (2,) or not np.isfinite(base).all() or (base < 0).any():
+            return None
+        return float(base[0]), float(base[1])
+
+    def predict_mean(self, X: pd.DataFrame) -> pd.DataFrame:
+        """평균 예측 + 학습 범위 판정. σ 는 계산하지 않는다 (ni_pred · co_pred · RANGE_COLS)."""
         mean = np.asarray(self._mean(X), dtype=float)
         if mean.shape != (len(X), 2):
             raise ValueError(
                 f"predict() 는 shape ({len(X)}, 2) 를 반환해야 한다. 받은 shape: {mean.shape}"
             )
-
-        if self.std_fn is not None:
-            std = self.std_fn(X)
-        elif hasattr(self.model, "predict_std"):
-            std = self.model.predict_std(X)
-        else:
-            std = np.zeros_like(mean)
-        std = np.asarray(std, dtype=float)
-        if std.shape != mean.shape:
-            raise ValueError(
-                f"std shape {std.shape} 가 예측 shape {mean.shape} 와 다르다."
-            )
-
-        out = _frame(X.index, mean[:, 0], mean[:, 1], std[:, 0], std[:, 1])
+        out = pd.DataFrame({"ni_pred": mean[:, 0], "co_pred": mean[:, 1]}, index=X.index)
         if self.feature_range is not None:
             out["range_process_ok"] = (
                 ~self._out_of_range(X, RANGE_PROCESS_COLS).any(axis=1).to_numpy()
@@ -234,6 +265,30 @@ class RecoveryModelAdapter:
             out["range_feed_ok"] = (
                 ~self._out_of_range(X, RANGE_FEED_COLS).any(axis=1).to_numpy()
             )
+        return out
+
+    def predict_std(self, X: pd.DataFrame) -> np.ndarray:
+        """σ (n, 2), 열 순서 [ni, co]. std_fn → model.predict_std → 0 순서로 찾는다."""
+        if self.std_fn is not None:
+            std = self.std_fn(X)
+        elif hasattr(self.model, "predict_std"):
+            std = self.model.predict_std(X)
+        else:
+            std = np.zeros((len(X), 2))
+        std = np.asarray(std, dtype=float)
+        if std.shape != (len(X), 2):
+            raise ValueError(
+                f"std shape {std.shape} 가 예측 shape {(len(X), 2)} 와 다르다."
+            )
+        return std
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        mean = self.predict_mean(X)
+        std = self.predict_std(X)
+        out = _frame(X.index, mean["ni_pred"], mean["co_pred"], std[:, 0], std[:, 1])
+        for col in RANGE_COLS:
+            if col in mean:
+                out[col] = mean[col].to_numpy()
         return out
 
 
